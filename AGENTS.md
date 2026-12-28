@@ -151,7 +151,7 @@ LumaCam/
 │   ├── figures/                            # High-res diagrams for slides & reports
 │   ├── benchmark_data.json                 # Quantitative metrics
 │   └── metrics_guide.md                    # Teacher presentation manual & viva Q&A
-├── notebooks/                              # Kaggle Cloud training & checkpoint resume notebook
+├── notebooks/                              # Cloud training notebooks (Kaggle P100 & Google Colab T4)
 ├── scripts/                                # Reusable figure & showcase asset generation scripts
 ├── .gitignore                              # Comprehensive git ignore (Python, Flutter, Android, Models)
 ├── docs/                                   # Cross-team contracts and hardware profiling guides

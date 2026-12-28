@@ -106,7 +106,9 @@ LumaCam/
 │   ├── lib/                                # Flutter GCam UI, exposure slider, before/after review
 │   └── test/                               # Flutter widget tests
 ├── evaluations/                            # Benchmark JSON, evaluation figures & viva guide
-├── notebooks/train_lumacam_kaggle.ipynb    # Kaggle Cloud P100 training & resume notebook
+├── notebooks/
+│   ├── train_lumacam_kaggle.ipynb          # Kaggle Cloud training & resume notebook
+│   └── train_lumacam_colab.ipynb           # Google Colab T4 notebook with Google Drive checkpoint persistence
 ├── project_presentation/                   # Presentation deck script, demo guide & 300 DPI figures
 ├── Report/                                 # Phase 1 academic report, LaTeX source & LumaCam_phase1.zip
 ├── scripts/                                # Presentation and showcase asset generation scripts

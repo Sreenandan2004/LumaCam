@@ -11,6 +11,16 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Feat — Google Colab T4 Training Notebook with Drive Persistence & Kaggle SID Fetch (Team 21)
+
+- **What / Why:** Created a ready-to-run Google Colab training notebook (`notebooks/train_lumacam_colab.ipynb`) to bypass Kaggle's congested `GPU T4 x2` batch queue while retaining the exact model, dataset cache, and post-training audit workflow:
+  1. Google Drive Persistence: Mounts `/content/drive` and writes `lumacam_latest.pt`, `lumacam_best.pt`, 25-epoch milestone snapshots, training curves, ONNX FP32/INT8 graphs, and `benchmark_report.md` directly into `MyDrive/LumaCam/` with atomic checkpoint writes and auto-resume.
+  2. Automatic SID Fetch + Disk Management: Uses `kaggle.json` (saved persistently in `MyDrive/LumaCam/kaggle.json` or uploaded interactively) to download `moodoki/sid-sony`, deletes the `.zip` immediately after extraction, and caches decoded frames under `/content/sid_cache` using `SIDSonyDataset(cache_dir=...)` with `spawn` workers.
+  3. Stability & Safety Guards: Pure `float32` training with `NaN`-batch skip guards and a configurable `MAX_TRAIN_MINUTES = 180` session cutoff before automatic export (`export_onnx.py` -> `quantize_int8.py --extract-calibration` -> `evaluate.py --split test`).
+- **Files:** `notebooks/train_lumacam_colab.ipynb`, `AGENTS.md`, `README.md`, `CHANGELOG.md`.
+- **Verification:** Validated notebook JSON structure/Python syntax cleanly and ran `.\.venv\Scripts\python.exe -m pytest tests/unit -q`.
+- **Impact / Follow-ups:** Enables immediate free T4 GPU training on Google Colab with zero data loss across disconnects.
+
 ### Perf & Fix — SID Atomic SSD Cache, Spawn Workers, GAN NaN Guard & Kaggle Quota Guard (Team 21)
 
 - **What / Why:** Eliminated the ~320s/epoch `rawpy.postprocess()` CPU I/O bottleneck, OpenMP `fork` deadlock risk, and Epoch-18 `NaN` GAN loss spike observed in the previous Kaggle run log, and added a hard per-session time guard so Kaggle runs never exceed weekly GPU quotas unexpectedly:
