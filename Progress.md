@@ -5,7 +5,7 @@
 > **Development Hardware**: Local NVIDIA GTX 1650 (4GB VRAM) for testing + Google AI Pro / Colab / Kaggle P100 for full training  
 > **Academic Context**: Final Year Capstone Project — Team 21 (SCTCE, Guided by Asst. Prof. Arya Sreedhar)  
 > **Team Members**: Sreelakshmi A (262), Sreenandan S (263), Sreeveni R (264)  
-> **Last Updated**: October 12, 2026 (change history: [`CHANGELOG.md`](CHANGELOG.md))
+> **Last Updated**: December 28, 2026 (change history: [`CHANGELOG.md`](CHANGELOG.md))
 
 ---
 
@@ -101,7 +101,7 @@ flowchart TD
     subgraph Veni: Mobile Application
         V1["✅ Task 9: Flutter App Scaffolding (mobile/)"]
         V2["✅ Task 10: GCam Viewfinder UI & Exposure Slider (mobile/lib/)"]
-        V3["Task 11: Android Camera2 SurfaceTexture Native Bridge"]
+        V3["✅ Task 11: Android Camera2 SurfaceTexture Native Bridge & Kotlin ISP"]
     end
 
     N4 --> N5
@@ -113,13 +113,8 @@ flowchart TD
     L2 --> V3
 ```
 
-### Immediate Upcoming Tasks for Next Session (updated 2026-10-12):
-1. **Review & merge (Sreenandan):** merge Lakshmi's five stacked branches into `dev` in the order listed in
-   [`CHANGELOG.md`](CHANGELOG.md) (rules → dataset fixes → ONNX export → color science → API spec).
-2. **Retrain (Sreenandan):** the dataset fixes clip inputs to 1.0 and enforce the official SID split. Earlier
-   validation PSNR was measured on training scenes, so retrain on Kaggle before reporting benchmarks.
-3. **Decide open contract questions (Sreenandan + Veni):** OD-1 to OD-5 in
-   [`docs/api_specifications.md` § 7](docs/api_specifications.md). OD-1 (α range) blocks wiring the exposure slider.
-4. **INT8 quantization (owner per OD-3):** start from `python model/export_onnx.py --checkpoint checkpoints/lumacam_best.pt`.
-5. **Task 9-10 (Veni):** scaffold the Flutter GCam UI viewfinder and interactive EV slider.
-6. **Docs (Lakshmi):** `docs/base_paper_notes.md`, `docs/phase1_deliverables.md`.
+### Phase 2 Roadmap (Next Engineering Priorities):
+1. **Full Convergence Training & SID Test Audit:** Scale Kaggle training from Epoch 5 (`20.79 dB` val PSNR) to 150–200+ epochs on the official Sony SID split, extract real low-light calibration patches, and audit FP32 vs INT8 quantization degradation via [`model/evaluate.py`](model/evaluate.py).
+2. **On-Device Neural Inference & RAW_SENSOR Bridge:** Integrate LiteRT / ONNX Runtime Android delegates + true `RAW_SENSOR` Bayer packing into [`Camera2RawController.kt`](mobile/android/app/src/main/kotlin/com/lumacam/lumacam/Camera2RawController.kt), replacing synthetic telemetry with real measured inference latency.
+3. **Mobile UX & Camera Controls Polish:** Wire `1x`/`2x` zoom (`SCALER_CROP_REGION`), tap-to-focus/AE reticle, manual ISO/shutter controls in `PRO` mode, real saved-gallery thumbnail navigation, and custom launcher icon/release signing.
+4. **Contract & Docs Closure:** Resolve open decisions `OD-1` to `OD-6` in [`docs/api_specifications.md` § 7](docs/api_specifications.md) and write [`docs/base_paper_notes.md`](docs/base_paper_notes.md) / [`docs/phase1_deliverables.md`](docs/phase1_deliverables.md).

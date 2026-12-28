@@ -11,6 +11,18 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Chore — Repository Cleanup & Documentation Synchronization (Team 21)
+
+- **What / Why:** Removed accumulated duplicate artifacts, executed one-off patch scripts, and unused Flutter desktop/web template directories, and synchronized top-level project documentation with the actual repository state:
+  1. Removed untracked duplicate Epoch-5 checkpoint copies (`lumacam_best/`, `lumacam_best(1)/`, `checkpoints/lumacam_best(1)/`, `checkpoints/lumacam_best(1).zip`) while preserving the canonical `checkpoints/lumacam_best.pt` and reference PDFs in `Final Project/Resources/`. Cleared stale dry-run images in `results/`.
+  2. Removed byte-identical tracked archive `Report/lumacam_phase1_report.zip` (retaining `Report/LumaCam_phase1.zip`) and renamed 20-epoch Kaggle curve plots (`training_curves(1).png` -> `kaggle_training_curves_20ep.png`) in `Report/Assets/` and `project_presentation/assets/`.
+  3. Removed 4 already-applied one-off patch scripts in `scripts/` (`update_android_manifest.py`, `update_changelog_resume.py`, `update_changelog_safedemo.py`, `update_kaggle_notebook_resume.py`).
+  4. Pruned unused Flutter `linux/`, `macos/`, `web/`, and `windows/` runner scaffolds under `mobile/`.
+  5. Updated `README.md`, `AGENTS.md` §5, and `Progress.md` to accurately reflect implemented modules, actual directory layout, and remaining Phase 2 polish targets.
+- **Files:** `README.md`, `AGENTS.md`, `Progress.md`, `CHANGELOG.md`, `Report/lumacam_phase1_report.zip` (deleted), `Report/Assets/kaggle_training_curves_20ep.png` (renamed), `project_presentation/assets/kaggle_training_curves_20ep.png` (renamed), `scripts/update_*.py` (deleted), `mobile/{linux,macos,web,windows}/` (deleted).
+- **Verification:** Ran `.\.venv\Scripts\python.exe -m pytest tests/unit -q` (56 passed in 41.26s), `cd mobile; flutter analyze` (No issues found), and `cd mobile; flutter test` (2/2 tests passed).
+- **Impact / Follow-ups:** Clean repository baseline ready for Phase 2 neural runtime integration, extended model training, and mobile UX polish.
+
 ### Feat — Lucky Imaging Anchor Fusion, Rapid Burst Mode & Android MediaStore Gallery Export (Team 21)
 
 - **What / Why:** Solved handheld camera shake motion blur and local photo storage visibility:

@@ -138,20 +138,25 @@ LumaCam/
 ├── AGENTS.md                               # Project specification & AI Agent guidance (this file)
 ├── CHANGELOG.md                            # Mandatory change log (see Section 0, Master Rules)
 ├── Progress.md                             # Milestone status & next steps
-├── README.md                               # Public project documentation & demo media
-├── Report/                                 # Phase 1 LaTeX Capstone Project Report
-│   ├── contents.md                         # Complete academic report drafted for LaTeX
-│   └── Assets/                             # Report figures, diagrams, JSON metrics & values
+├── README.md                               # Public project documentation & quick-start guide
 ├── app.py                                  # Interactive Streamlit camera demo & metrics dashboard
+├── demo_raw_camera.py                      # Offline Bayer raw camera simulator & CLI demo
+├── Report/                                 # Phase 1 Capstone Project Report
+│   ├── contents.md                         # Academic report draft
+│   ├── latex/                              # Overleaf-ready KTU LaTeX project source & figures
+│   ├── Assets/                             # Report figures, diagrams, JSON metrics & values
+│   └── LumaCam_phase1.zip                  # Packaged Overleaf LaTeX deliverable
+├── project_presentation/                   # Capstone presentation slide script & curated figures
 ├── evaluations/                            # Benchmark metrics, figures, and presentation guide
 │   ├── figures/                            # High-res diagrams for slides & reports
 │   ├── benchmark_data.json                 # Quantitative metrics
 │   └── metrics_guide.md                    # Teacher presentation manual & viva Q&A
+├── notebooks/                              # Kaggle Cloud training & checkpoint resume notebook
+├── scripts/                                # Reusable figure & showcase asset generation scripts
 ├── .gitignore                              # Comprehensive git ignore (Python, Flutter, Android, Models)
-├── docs/                                   # Architectural diagrams, papers, and phase reports
-│   ├── base_paper_notes.md
-│   ├── phase1_deliverables.md
-│   └── api_specifications.md
+├── docs/                                   # Cross-team contracts and hardware profiling guides
+│   ├── api_specifications.md
+│   └── pixel7_benchmarking.md
 ├── model/                                  # Workstream 1: PyTorch Model Training & Evaluation
 │   ├── configs/                            # YAML training hyperparameters & paths
 │   ├── datasets/                           # SID dataset loaders, Bayer raw packing utils
@@ -160,36 +165,31 @@ LumaCam/
 │   │   ├── attention_gate.py               # Spatial Attention Gate module
 │   │   ├── conditioning.py                 # Latent vector injection layer (FiLM / Bottleneck)
 │   │   └── discriminator.py                # 70x70 PatchGAN Discriminator
-│   ├── losses/                             # L1, MS-SSIM, Perceptual, Adversarial loss functions
+│   ├── losses/                             # L1, MS-SSIM, Adversarial loss functions
 │   ├── postprocess/                        # Post-inference color science (AWB, sRGB transfer, saturation)
 │   ├── train.py                            # Main training loop
-│   ├── evaluate.py                         # PSNR, SSIM, LPIPS benchmarking script
+│   ├── evaluate.py                         # PSNR, SSIM, latency benchmarking script
 │   └── export_onnx.py                      # ONNX exporter
-├── edge_opt/                               # Workstream 2: Quantization & LiteRT Deployment
-│   ├── quantize_int8.py                    # INT8 PTQ converter with representative calibration set
-│   ├── benchmark_tflite.py                 # Desktop & ADB mobile latency/memory profiler
-│   ├── calibration_samples/                # Extracted representative low-light patches
-│   └── models/                             # Exported .tflite model binaries (Git LFS)
-│       ├── lumacam_fp32.tflite
-│       └── lumacam_int8.tflite
+├── edge_opt/                               # Workstream 2: Quantization & Edge Optimization
+│   ├── quantize_int8.py                    # INT8 PTQ converter
+│   ├── benchmark_onnx.py                   # Desktop ONNX Runtime latency/throughput profiler
+│   ├── benchmark_pixel7.ps1                # ADB Pixel 7 model staging script
+│   └── models/                             # Exported .onnx model binaries (ignored in git)
+│       ├── lumacam_generator.onnx
+│       └── lumacam_generator_int8.onnx
 ├── mobile/                                 # Workstream 3: Flutter & Android Native App
-│   ├── android/                            # Native Android Host
-│   │   └── app/src/main/
-│   │       ├── kotlin/.../camera/          # Camera2 API Controller & Frame Pipe
-│   │       ├── kotlin/.../inference/       # LiteRT Native Bridge & Delegate Setup
-│   │       └── cpp/                        # Optional C++ NDK fast color/raw transformations
-│   ├── lib/                                # Flutter UI & State Management
-│   │   ├── core/                           # Constants, themes, utilities
-│   │   ├── presentation/
-│   │   │   ├── screens/camera_screen.dart  # GCam Viewfinder & Overlay UI
-│   │   │   ├── widgets/exposure_slider.dart# Real-time exposure adjustment slider
-│   │   │   └── widgets/shutter_button.dart # Animated capture button
-│   │   ├── bloc/                           # Camera & Settings BLoCs
-│   │   └── main.dart                       # App entry point
+│   ├── android/                            # Native Android Host (Camera2RawController.kt, MainActivity.kt)
+│   ├── ios/                                # iOS Flutter runner configuration
+│   ├── assets/                             # Bundled showcase figures & before/after sample assets
+│   ├── lib/                                # Flutter UI & services
+│   │   ├── core/                           # Colors, benchmark metrics, Camera2 MethodChannel service
+│   │   └── presentation/
+│   │       ├── screens/                    # GCam viewfinder & captured preview screens
+│   │       └── widgets/                    # Exposure slider, shutter button, HUD, before/after slider
+│   ├── test/                               # Flutter widget tests
 │   └── pubspec.yaml                        # Flutter dependencies
-└── tests/                                  # Unit & Integration Tests
-    ├── unit/                               # Tensor shape verification, loss assertions
-    └── mobile_tests/                       # Flutter widget & platform channel tests
+└── tests/                                  # Python unit tests
+    └── unit/                               # Model, SID dataset, ONNX export, PTQ, color science, eval tests
 ```
 
 ---

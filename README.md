@@ -69,49 +69,66 @@ LumaCam bridges this efficiency-quality gap through four core innovations:
 
 ```text
 LumaCam/
-├── AGENTS.md                               # AI agent specifications and coding standards
+├── AGENTS.md                               # AI agent specifications, Master Rules, and coding standards
+├── CHANGELOG.md                            # Mandatory change log across branches
 ├── Progress.md                             # Milestone tracking, architecture state & handoff log
 ├── README.md                               # Public project documentation (this file)
+├── app.py                                  # Interactive Streamlit demo dashboard & ISP showcase
+├── demo_raw_camera.py                      # Offline Bayer raw sensor capture simulator & visualizer
 ├── requirements.txt                        # Python dependencies
-├── .gitignore                              # Comprehensive git ignore rules
+├── .gitignore                              # Git ignore rules
+├── docs/
+│   ├── api_specifications.md               # Cross-team tensor, checkpoint, and ONNX contracts
+│   └── pixel7_benchmarking.md              # Google Pixel 7 ADB staging & profiling guide
 ├── model/                                  # Workstream 1: Model Engineering & Training
+│   ├── configs/train_config.yaml           # Hyperparameters for GTX 1650 & Kaggle P100
 │   ├── datasets/
 │   │   ├── raw_processing.py               # Bayer quad packing, black-level calibration
-│   │   └── sid_dataset.py                  # (Planned) See-in-the-Dark Sony dataset loader
+│   │   └── sid_dataset.py                  # See-in-the-Dark (SID) Sony loader & synthetic fallback
 │   ├── networks/
 │   │   ├── attention_gate.py               # Spatial Attention Gate module
 │   │   ├── conditioning.py                 # Latent FiLM exposure conditioning layer
 │   │   ├── generator.py                    # Exposure-Conditioned Attention U-Net
 │   │   └── discriminator.py                # 70x70 Markovian PatchGAN discriminator
-│   ├── losses/                             # (Planned) MS-SSIM + L1 + cGAN composite loss
-│   ├── train.py                            # (Planned) Training & validation loop
-│   └── export_onnx.py                      # (Planned) ONNX model exporter
-├── edge_opt/                               # Workstream 2: Quantization & LiteRT Deployment
-│   ├── quantize_int8.py                    # (Planned) INT8 PTQ with representative calibration
-│   └── benchmark_edge.py                   # (Planned) Latency & PSNR profiler
+│   ├── losses/composite_loss.py            # MS-SSIM + L1 + cGAN PatchGAN composite loss
+│   ├── postprocess/color_science.py        # Linear-light Gray-World AWB & hue-safe saturation
+│   ├── train.py                            # Alternating GAN training & validation loop
+│   ├── evaluate.py                         # PSNR, SSIM & latency benchmarking runner
+│   └── export_onnx.py                      # ONNX Opset 17 exporter + PyTorch parity verifier
+├── edge_opt/                               # Workstream 2: Quantization & Edge Optimization
+│   ├── quantize_int8.py                    # INT8 Post-Training Quantization (PTQ)
+│   ├── benchmark_onnx.py                   # ONNX Runtime latency & throughput profiler
+│   ├── benchmark_pixel7.ps1                # Pixel 7 ADB model staging script
+│   └── models/                             # Exported FP32 & INT8 ONNX models (local/ignored)
 ├── mobile/                                 # Workstream 3: Flutter & Android Native App
-│   ├── android/                            # Native Android Camera2 & LiteRT host
-│   └── lib/                                # Flutter GCam UI & BLoC state management
-└── tests/                                  # Unit and integration test suites
-    └── unit/                               # Tensor shape & forward pass tests
+│   ├── android/                            # Native Android Camera2 controller & MediaStore bridge
+│   ├── ios/                                # iOS Flutter runner configuration
+│   ├── lib/                                # Flutter GCam UI, exposure slider, before/after review
+│   └── test/                               # Flutter widget tests
+├── evaluations/                            # Benchmark JSON, evaluation figures & viva guide
+├── notebooks/train_lumacam_kaggle.ipynb    # Kaggle Cloud P100 training & resume notebook
+├── project_presentation/                   # Presentation deck script, demo guide & 300 DPI figures
+├── Report/                                 # Phase 1 academic report, LaTeX source & LumaCam_phase1.zip
+├── scripts/                                # Presentation and showcase asset generation scripts
+└── tests/unit/                             # Automated PyTorch, ONNX, PTQ, and color science tests
 ```
 
 ---
 
 ## ⚡ Current Implementation Status
 
-See [`Progress.md`](Progress.md) for the detailed workstream breakdown and checklist.
+See [`Progress.md`](Progress.md) and [`CHANGELOG.md`](CHANGELOG.md) for the detailed milestone history.
 
 | Module | Status | Description |
 |---|---|---|
-| Bayer Raw Processing | ✅ Implemented | NumPy & PyTorch quad packing $(H, W) \rightarrow (H/2, W/2, 4)$, black-pedestal calibration (512 for Sony). |
-| Spatial Attention Gate | ✅ Implemented | Soft spatial attention gating $(x \odot \alpha)$ filtering dark shot noise on skip connections. |
-| FiLM Latent Conditioning | ✅ Implemented | Zero-initialized affine modulation $(1 + \gamma(\alpha)) \odot F + \beta(\alpha)$ at bottleneck. |
-| Core Generator | ✅ Implemented | 4-stage encoder-decoder U-Net with sub-pixel `PixelShuffle(2)` reconstruction head. |
-| PatchGAN Discriminator | ✅ Implemented | $70 \times 70$ receptive field Markovian discriminator enforcing texture realism. |
-| Composite Loss & Trainer | 🔄 In Progress | Multi-Scale SSIM, pixel $L_1$, and adversarial loss pipeline. |
-| INT8 PTQ & LiteRT | ⏳ Planned | Quantization to INT8 with $< 0.5\text{ dB}$ PSNR drop target. |
-| GCam UI & Camera2 | ⏳ Planned | Live preview on Pixel 7 with dynamic exposure slider. |
+| Bayer Raw Processing & SID Loader | ✅ Implemented | NumPy & PyTorch quad packing $(H, W) \rightarrow (H/2, W/2, 4)$, official Sony SID split & synthetic fallback. |
+| Attention U-Net GAN & FiLM | ✅ Implemented | 4-stage encoder-decoder with Spatial Attention Gates, zero-init FiLM conditioning, and `PixelShuffle(2)`. |
+| PatchGAN & Composite Loss | ✅ Implemented | $70 \times 70$ Markovian PatchGAN paired with $L_1 + \text{MS-SSIM} + \mathcal{L}_{cGAN}$ and Kaggle resume trainer. |
+| Color Science Pipeline | ✅ Implemented | Linear-light Gray-World AWB, IEC sRGB encode/decode, hue-preserving saturation scaling. |
+| ONNX Export & INT8 PTQ | ✅ Implemented | Opset 17 FP32 export (`32.67 MB`) & static INT8 quantization (`8.33 MB`, 74.5% compression). |
+| Streamlit Interactive Demo | ✅ Implemented | 4-way pipeline dashboard with Flagship Dual-Domain ISP, post-ISP denoising, and XAI attention maps. |
+| GCam UI & Android Camera2 App | ✅ Camera2 + Kotlin ISP | Live `SurfaceTexture` feed, adaptive AE, Lucky Imaging burst, MediaStore save (`LiteRT`/`RAW_SENSOR` on-device AI integration pending for Phase 2). |
+| Full 200-Epoch Retrain & Real Pixel Benchmarks | 🔄 Phase 2 Target | Current bundled checkpoint is Epoch 5 (`20.79 dB` val PSNR); full Kaggle convergence & Pixel 7 delegate profiling remain. |
 
 ---
 
@@ -119,11 +136,10 @@ See [`Progress.md`](Progress.md) for the detailed workstream breakdown and check
 
 ### Prerequisites
 - Python 3.10+
-- PyTorch 2.2+ with CUDA support
-- Flutter 3.44+
-- Android Studio / Android SDK (API Level 31+)
+- PyTorch 2.2+ with CUDA support (optional for CPU tests/demo)
+- Flutter 3.44+ & Android SDK (for building the mobile APK)
 
-### Installation
+### Setup & Quick Commands
 ```bash
 # Clone the repository
 git clone https://github.com/Sreenandan2004/LumaCam.git
@@ -131,6 +147,15 @@ cd LumaCam
 
 # Install Python dependencies
 pip install -r requirements.txt
+
+# Run all 56 automated Python unit tests
+python -m pytest tests/unit -v
+
+# Launch the interactive Streamlit demo
+streamlit run app.py
+
+# Analyze & test the Flutter mobile app
+cd mobile && flutter analyze && flutter test
 ```
 
 ---
