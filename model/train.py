@@ -247,16 +247,40 @@ def train_lumacam():
     best_psnr = -1.0
     start_epoch = 1
 
-    # Resume if requested
-    if args.resume and Path(args.resume).exists():
-        print(f"[LumaCam] Resuming from checkpoint: {args.resume}")
-        checkpoint = torch.load(args.resume, map_location=device, weights_only=False)
+    # Resume if requested (fail loudly if path missing so typo never resets training silently)
+    if args.resume:
+        resume_path = Path(args.resume)
+        if not resume_path.exists():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+        print(f"[LumaCam] Resuming from checkpoint: {resume_path}")
+        checkpoint = torch.load(resume_path, map_location=device, weights_only=False)
         generator.load_state_dict(checkpoint["generator_state_dict"])
-        discriminator.load_state_dict(checkpoint["discriminator_state_dict"])
-        optimizer_g.load_state_dict(checkpoint["optimizer_g_state_dict"])
-        optimizer_d.load_state_dict(checkpoint["optimizer_d_state_dict"])
-        start_epoch = checkpoint.get("epoch", 0) + 1
-        best_psnr = checkpoint.get("best_psnr", -1.0)
+        if "discriminator_state_dict" in checkpoint:
+            discriminator.load_state_dict(checkpoint["discriminator_state_dict"])
+        if "optimizer_g_state_dict" in checkpoint:
+            optimizer_g.load_state_dict(checkpoint["optimizer_g_state_dict"])
+        if "optimizer_d_state_dict" in checkpoint:
+            optimizer_d.load_state_dict(checkpoint["optimizer_d_state_dict"])
+
+        completed_epoch = int(checkpoint.get("epoch", 0))
+        start_epoch = completed_epoch + 1
+        best_psnr = float(checkpoint.get("best_psnr", checkpoint.get("val_psnr", -1.0)))
+
+        if "scheduler_g_state_dict" in checkpoint:
+            scheduler_g.load_state_dict(checkpoint["scheduler_g_state_dict"])
+        else:
+            for _ in range(completed_epoch):
+                scheduler_g.step()
+        if "scheduler_d_state_dict" in checkpoint:
+            scheduler_d.load_state_dict(checkpoint["scheduler_d_state_dict"])
+        else:
+            for _ in range(max(0, completed_epoch - warmup_epochs)):
+                scheduler_d.step()
+
+        if use_amp and "scaler_g_state_dict" in checkpoint:
+            scaler_g.load_state_dict(checkpoint["scaler_g_state_dict"])
+        if use_amp and "scaler_d_state_dict" in checkpoint:
+            scaler_d.load_state_dict(checkpoint["scaler_d_state_dict"])
 
     log_cfg = config.get("logging", {})
     log_every = log_cfg.get("log_every_n_steps", 10)
@@ -360,6 +384,10 @@ def train_lumacam():
                 "discriminator_state_dict": discriminator.state_dict(),
                 "optimizer_g_state_dict": optimizer_g.state_dict(),
                 "optimizer_d_state_dict": optimizer_d.state_dict(),
+                "scheduler_g_state_dict": scheduler_g.state_dict(),
+                "scheduler_d_state_dict": scheduler_d.state_dict(),
+                "scaler_g_state_dict": scaler_g.state_dict(),
+                "scaler_d_state_dict": scaler_d.state_dict(),
                 "val_psnr": val_psnr,
                 "val_ssim": val_ssim,
                 "best_psnr": max(best_psnr, val_psnr),

@@ -171,9 +171,10 @@ LumaCam/
 │   ├── evaluate.py                         # PSNR, SSIM, latency benchmarking script
 │   └── export_onnx.py                      # ONNX exporter
 ├── edge_opt/                               # Workstream 2: Quantization & Edge Optimization
-│   ├── quantize_int8.py                    # INT8 PTQ converter
+│   ├── quantize_int8.py                    # INT8 PTQ converter, calibration extractor & FP32/INT8 audit
 │   ├── benchmark_onnx.py                   # Desktop ONNX Runtime latency/throughput profiler
 │   ├── benchmark_pixel7.ps1                # ADB Pixel 7 model staging script
+│   ├── calibration_samples/                # Extracted calibration .npz patches (gitignored)
 │   └── models/                             # Exported .onnx model binaries (ignored in git)
 │       ├── lumacam_generator.onnx
 │       └── lumacam_generator_int8.onnx

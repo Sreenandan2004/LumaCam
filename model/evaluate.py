@@ -68,8 +68,17 @@ def calculate_ssim(pred: torch.Tensor, target: torch.Tensor) -> float:
     return float(torch.clamp(ssim_val, 0.0, 1.0).item())
 
 
-def load_generator(checkpoint_path: Path, device: torch.device) -> Tuple[ExposureConditionedAttentionUNet, Dict[str, Any]]:
-    """Instantiates and loads generator checkpoint."""
+def load_generator(
+    checkpoint_path: Path,
+    device: torch.device,
+    allow_legacy: bool = False,
+) -> Tuple[ExposureConditionedAttentionUNet, Dict[str, Any]]:
+    """Instantiates and loads generator checkpoint.
+
+    Raises:
+        RuntimeError: If checkpoint keys do not match current architecture (e.g. pre-f56bf4c
+            checkpoints lacking AttentionGate GroupNorm) unless ``allow_legacy=True``.
+    """
     generator = ExposureConditionedAttentionUNet(
         in_channels=4,
         out_channels=3,
@@ -78,23 +87,39 @@ def load_generator(checkpoint_path: Path, device: torch.device) -> Tuple[Exposur
         use_pixel_shuffle=True,
     ).to(device)
 
-    meta = {}
+    meta: Dict[str, Any] = {}
     if checkpoint_path.exists():
         ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
         if isinstance(ckpt, dict):
             if "generator_state_dict" in ckpt:
-                generator.load_state_dict(ckpt["generator_state_dict"])
+                state_dict = ckpt["generator_state_dict"]
             elif "generator_state" in ckpt:
-                generator.load_state_dict(ckpt["generator_state"])
+                state_dict = ckpt["generator_state"]
             elif "model_state_dict" in ckpt:
-                generator.load_state_dict(ckpt["model_state_dict"])
+                state_dict = ckpt["model_state_dict"]
             else:
-                generator.load_state_dict(ckpt)
+                state_dict = ckpt
             meta["epoch"] = ckpt.get("epoch", None)
             meta["val_psnr"] = ckpt.get("val_psnr", None)
             meta["val_ssim"] = ckpt.get("val_ssim", None)
         else:
-            generator.load_state_dict(ckpt)
+            state_dict = ckpt
+
+        try:
+            generator.load_state_dict(state_dict, strict=True)
+        except RuntimeError as exc:
+            if not allow_legacy:
+                raise RuntimeError(
+                    f"Checkpoint '{checkpoint_path}' is incompatible with the current Attention U-Net "
+                    f"architecture (likely trained before f56bf4c added AttentionGate GroupNorm; see "
+                    f"docs/api_specifications.md section 4). Retrain cleanly or pass --allow-legacy-checkpoint.\n"
+                    f"Original error: {exc}"
+                ) from exc
+            missing, unexpected = generator.load_state_dict(state_dict, strict=False)
+            print(
+                f"[Model WARNING] Loaded legacy checkpoint with strict=False "
+                f"(missing={len(missing)}, unexpected={len(unexpected)})"
+            )
         print(f"[Model] Successfully loaded weights from {checkpoint_path}")
     else:
         print(f"[Model WARNING] Checkpoint {checkpoint_path} not found. Running with random initialization.")
@@ -198,7 +223,73 @@ def run_benchmarks(
     return results
 
 
-def format_tables(results: Dict[str, Any], device_name: str, has_color_science: bool = True) -> Tuple[str, str, Dict[str, Any]]:
+def evaluate_onnx_model(
+    onnx_path: Path,
+    dataset,
+    num_samples: int = 20,
+    warmup_runs: int = 3,
+) -> Dict[str, Any]:
+    """Benchmarks an exported ONNX model (FP32 or INT8) on the same evaluation dataset."""
+    import onnxruntime as ort
+
+    if not onnx_path.exists():
+        raise FileNotFoundError(f"ONNX model not found: {onnx_path}")
+
+    providers = ort.get_available_providers()
+    session = ort.InferenceSession(str(onnx_path), providers=providers)
+    active_provider = session.get_providers()[0]
+
+    total_eval = min(num_samples, len(dataset))
+    bayer0, _, alpha0 = dataset[0]
+    warmup_feed = {
+        "input_bayer": bayer0.unsqueeze(0).numpy().astype(np.float32),
+        "alpha_exposure": alpha0.unsqueeze(0).numpy().astype(np.float32),
+    }
+    for _ in range(warmup_runs):
+        _ = session.run(None, warmup_feed)
+
+    psnrs: List[float] = []
+    ssims: List[float] = []
+    latencies_ms: List[float] = []
+
+    for idx in range(total_eval):
+        bayer, gt, alpha = dataset[idx]
+        feed = {
+            "input_bayer": bayer.unsqueeze(0).numpy().astype(np.float32),
+            "alpha_exposure": alpha.unsqueeze(0).numpy().astype(np.float32),
+        }
+        t0 = time.perf_counter()
+        out_np = session.run(None, feed)[0]
+        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
+
+        pred_t = torch.clamp(torch.from_numpy(out_np), 0.0, 1.0)
+        gt_t = gt.unsqueeze(0)
+        psnrs.append(calculate_psnr(pred_t, gt_t))
+        ssims.append(calculate_ssim(pred_t, gt_t))
+
+    mean_lat = float(np.mean(latencies_ms))
+    return {
+        "model_path": str(onnx_path),
+        "provider": active_provider,
+        "size_mb": onnx_path.stat().st_size / (1024 * 1024),
+        "psnr_mean": float(np.mean(psnrs)),
+        "psnr_std": float(np.std(psnrs)),
+        "ssim_mean": float(np.mean(ssims)),
+        "ssim_std": float(np.std(ssims)),
+        "latency_mean_ms": mean_lat,
+        "latency_median_ms": float(np.median(latencies_ms)),
+        "latency_p95_ms": float(np.percentile(latencies_ms, 95)),
+        "throughput_fps": float(1000.0 / mean_lat if mean_lat > 0 else 0.0),
+    }
+
+
+def format_tables(
+    results: Dict[str, Any],
+    device_name: str,
+    has_color_science: bool = True,
+    onnx_fp32_metrics: Optional[Dict[str, Any]] = None,
+    onnx_int8_metrics: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str, Dict[str, Any]]:
     """Outputs GitHub Markdown and LaTeX formatted comparison tables and summary dict."""
     raw_p_mean = float(np.mean(results["raw_psnr"]))
     raw_s_mean = float(np.mean(results["raw_ssim"]))
@@ -213,7 +304,7 @@ def format_tables(results: Dict[str, Any], device_name: str, has_color_science: 
     lat_p95 = float(np.percentile(results["latencies_ms"], 95))
     fps = float(1000.0 / lat_mean if lat_mean > 0 else 0.0)
 
-    summary = {
+    summary: Dict[str, Any] = {
         "device": device_name,
         "raw_psnr": raw_p_mean,
         "raw_ssim": raw_s_mean,
@@ -227,8 +318,8 @@ def format_tables(results: Dict[str, Any], device_name: str, has_color_science: 
         "throughput_fps": fps,
     }
 
-    color_row_md = ""
-    color_row_latex = ""
+    extra_rows_md = ""
+    extra_rows_latex = ""
     if has_color_science and len(results.get("lumacam_color_psnr", [])) > 0:
         col_p_mean = float(np.mean(results["lumacam_color_psnr"]))
         col_p_std = float(np.std(results["lumacam_color_psnr"]))
@@ -236,8 +327,45 @@ def format_tables(results: Dict[str, Any], device_name: str, has_color_science: 
         col_s_std = float(np.std(results["lumacam_color_ssim"]))
         summary["lumacam_color_psnr_mean"] = col_p_mean
         summary["lumacam_color_ssim_mean"] = col_s_mean
-        color_row_md = f"| **LumaCam + Color Science** (AWB + Saturation) | **{col_p_mean:.2f} +/- {col_p_std:.2f}** | **{col_s_mean:.4f} +/- {col_s_std:.4f}** | **{lat_mean:.2f} ms** | **{fps:.1f} FPS** |\n"
-        color_row_latex = f"\\textbf{{LumaCam + Color Science}} & \\textbf{{{col_p_mean:.2f}}} & \\textbf{{{col_s_mean:.4f}}} & \\textbf{{{lat_mean:.2f}}} & \\textbf{{{fps:.1f}}} \\\\\n"
+        extra_rows_md += f"| **LumaCam + Color Science** (AWB + Saturation) | **{col_p_mean:.2f} +/- {col_p_std:.2f}** | **{col_s_mean:.4f} +/- {col_s_std:.4f}** | **{lat_mean:.2f} ms** | **{fps:.1f} FPS** |\n"
+        extra_rows_latex += f"\\textbf{{LumaCam + Color Science}} & \\textbf{{{col_p_mean:.2f}}} & \\textbf{{{col_s_mean:.4f}}} & \\textbf{{{lat_mean:.2f}}} & \\textbf{{{fps:.1f}}} \\\\\n"
+
+    if onnx_fp32_metrics is not None:
+        summary["onnx_fp32"] = onnx_fp32_metrics
+        extra_rows_md += (
+            f"| **LumaCam ONNX FP32** ({onnx_fp32_metrics['size_mb']:.2f} MB) | "
+            f"{onnx_fp32_metrics['psnr_mean']:.2f} +/- {onnx_fp32_metrics['psnr_std']:.2f} | "
+            f"{onnx_fp32_metrics['ssim_mean']:.4f} +/- {onnx_fp32_metrics['ssim_std']:.4f} | "
+            f"{onnx_fp32_metrics['latency_mean_ms']:.2f} ms | {onnx_fp32_metrics['throughput_fps']:.1f} FPS |\n"
+        )
+        extra_rows_latex += (
+            f"LumaCam ONNX FP32 & {onnx_fp32_metrics['psnr_mean']:.2f} & {onnx_fp32_metrics['ssim_mean']:.4f} & "
+            f"{onnx_fp32_metrics['latency_mean_ms']:.2f} & {onnx_fp32_metrics['throughput_fps']:.1f} \\\\\n"
+        )
+
+    if onnx_int8_metrics is not None:
+        summary["onnx_int8"] = onnx_int8_metrics
+        if onnx_fp32_metrics is not None:
+            summary["quantization_delta_psnr_db"] = onnx_int8_metrics["psnr_mean"] - onnx_fp32_metrics["psnr_mean"]
+            summary["quantization_delta_ssim"] = onnx_int8_metrics["ssim_mean"] - onnx_fp32_metrics["ssim_mean"]
+        extra_rows_md += (
+            f"| **LumaCam ONNX INT8** ({onnx_int8_metrics['size_mb']:.2f} MB) | "
+            f"{onnx_int8_metrics['psnr_mean']:.2f} +/- {onnx_int8_metrics['psnr_std']:.2f} | "
+            f"{onnx_int8_metrics['ssim_mean']:.4f} +/- {onnx_int8_metrics['ssim_std']:.4f} | "
+            f"{onnx_int8_metrics['latency_mean_ms']:.2f} ms | {onnx_int8_metrics['throughput_fps']:.1f} FPS |\n"
+        )
+        extra_rows_latex += (
+            f"\\textbf{{LumaCam ONNX INT8}} & \\textbf{{{onnx_int8_metrics['psnr_mean']:.2f}}} & "
+            f"\\textbf{{{onnx_int8_metrics['ssim_mean']:.4f}}} & {onnx_int8_metrics['latency_mean_ms']:.2f} & "
+            f"{onnx_int8_metrics['throughput_fps']:.1f} \\\\\n"
+        )
+
+    quant_note = ""
+    if "quantization_delta_psnr_db" in summary:
+        quant_note = (
+            f"\n*INT8 Quantization Audit: Delta PSNR = {summary['quantization_delta_psnr_db']:+.2f} dB | "
+            f"Delta SSIM = {summary['quantization_delta_ssim']:+.4f}*\n"
+        )
 
     md_table = f"""### Quantitative Metric Comparison (Evaluation Suite)
 
@@ -246,9 +374,9 @@ def format_tables(results: Dict[str, Any], device_name: str, has_color_science: 
 | **Traditional Digital Gain** (Linear ISO Boost) | {raw_p_mean:.2f} | {raw_s_mean:.4f} | -- | -- |
 | **See-in-the-Dark Base U-Net** (Chen et al. 2018) | 28.88 | 0.7870 | ~150.0 ms | ~6.6 FPS |
 | **LumaCam Generator** (Attention U-Net GAN) | **{luma_p_mean:.2f} +/- {luma_p_std:.2f}** | **{luma_s_mean:.4f} +/- {luma_s_std:.4f}** | **{lat_mean:.2f} ms** | **{fps:.1f} FPS** |
-{color_row_md}
+{extra_rows_md}
 *Hardware: `{device_name}` (Batch size = 1, Resolution = 512x512)*  
-*Latency Profile: Mean: {lat_mean:.2f}ms | Median: {lat_median:.2f}ms | P95: {lat_p95:.2f}ms*
+*Latency Profile: Mean: {lat_mean:.2f}ms | Median: {lat_median:.2f}ms | P95: {lat_p95:.2f}ms*{quant_note}
 """
 
     latex_table = f"""% ---------------- LaTeX Table for Capstone Report ----------------
@@ -263,7 +391,7 @@ def format_tables(results: Dict[str, Any], device_name: str, has_color_science: 
 Linear Gain (ISO Boost) & {raw_p_mean:.2f} & {raw_s_mean:.4f} & -- & -- \\\\
 SID U-Net (Chen et al.) & 28.88 & 0.7870 & 150.0 & 6.7 \\\\
 \\textbf{{LumaCam Generator}} & \\textbf{{{luma_p_mean:.2f}}} & \\textbf{{{luma_s_mean:.4f}}} & \\textbf{{{lat_mean:.2f}}} & \\textbf{{{fps:.1f}}} \\\\
-{color_row_latex}\\bottomrule
+{extra_rows_latex}\\bottomrule
 \\end{{tabular}}
 \\end{{table}}
 """
@@ -274,10 +402,14 @@ def main():
     parser = argparse.ArgumentParser(description="LumaCam Model Evaluation Suite")
     parser.add_argument("--checkpoint", type=str, default="checkpoints/lumacam_best.pt", help="Path to checkpoint")
     parser.add_argument("--data-root", type=str, default=None, help="Path to real Sony SID dataset (optional)")
+    parser.add_argument("--split", type=str, default="test", choices=["train", "val", "test"], help="Official SID split")
     parser.add_argument("--samples", type=int, default=20, help="Number of benchmark test samples")
     parser.add_argument("--device", type=str, default=None, help="Force evaluation device ('cuda' or 'cpu')")
     parser.add_argument("--patch-size", type=int, default=512, help="Patch size for benchmark")
     parser.add_argument("--no-color-science", action="store_true", help="Disable post-processing color science evaluation")
+    parser.add_argument("--onnx-fp32", type=str, default=None, help="Optional FP32 ONNX path for accuracy/latency comparison")
+    parser.add_argument("--onnx-int8", type=str, default=None, help="Optional INT8 ONNX path for quantization degradation audit")
+    parser.add_argument("--allow-legacy-checkpoint", action="store_true", help="Allow loading pre-f56bf4c checkpoints with strict=False")
     parser.add_argument("--output-dir", type=str, default="results", help="Directory to save benchmark report")
     args = parser.parse_args()
 
@@ -287,12 +419,17 @@ def main():
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     ckpt_path = PROJECT_ROOT / args.checkpoint
-    generator, meta = load_generator(ckpt_path, device)
+    generator, meta = load_generator(ckpt_path, device, allow_legacy=args.allow_legacy_checkpoint)
 
     # Dataset selection
     if args.data_root and Path(args.data_root).exists():
-        print(f"[Dataset] Loading real SID Sony dataset from: {args.data_root}")
-        dataset = SIDSonyDataset(data_root=args.data_root, patch_size=args.patch_size, is_train=False)
+        print(f"[Dataset] Loading real SID Sony dataset ({args.split} split) from: {args.data_root}")
+        dataset = SIDSonyDataset(
+            data_root=args.data_root,
+            patch_size=args.patch_size,
+            is_train=False,
+            split=args.split,
+        )
     else:
         print("[Dataset] Initializing DummySIDDataset (Synthetic Poisson-Gaussian sensor noise)...")
         dataset = DummySIDDataset(num_samples=args.samples, patch_size=args.patch_size, seed=999)
@@ -307,7 +444,24 @@ def main():
         enable_color_science=has_color_science,
     )
 
-    md_table, latex_table, summary = format_tables(results, device_name, has_color_science=has_color_science)
+    onnx_fp32_metrics = (
+        evaluate_onnx_model(PROJECT_ROOT / args.onnx_fp32, dataset, num_samples=args.samples)
+        if args.onnx_fp32
+        else None
+    )
+    onnx_int8_metrics = (
+        evaluate_onnx_model(PROJECT_ROOT / args.onnx_int8, dataset, num_samples=args.samples)
+        if args.onnx_int8
+        else None
+    )
+
+    md_table, latex_table, summary = format_tables(
+        results,
+        device_name,
+        has_color_science=has_color_science,
+        onnx_fp32_metrics=onnx_fp32_metrics,
+        onnx_int8_metrics=onnx_int8_metrics,
+    )
 
     print("\n" + "=" * 78)
     print("                LUMACAM COMPREHENSIVE BENCHMARK REPORT                ")

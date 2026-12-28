@@ -19,6 +19,7 @@ results/
 *.log
 lumacam_best*/
 checkpoints/
+edge_opt/calibration_samples/*.npz
 
 # Dataset & Raw Media
 *.ARW

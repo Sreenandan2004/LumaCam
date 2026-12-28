@@ -11,6 +11,17 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Feat — Real Calibration Extraction, QDQ INT8 Audit, Multi-Backend Evaluation & Full-State Kaggle Resume (Team 21)
+
+- **What / Why:** Hardened the training, INT8 quantization, and quantitative evaluation pipeline ahead of full 150-epoch SID convergence training:
+  1. Real Calibration Extraction & QDQ INT8 Audit (`edge_opt/quantize_int8.py`): Added `extract_calibration_samples` to save packed `(1, 4, H/2, W/2)` Bayer `.npz` patches from `SIDSonyDataset` (or offline `DummySIDDataset` fallback), upgraded `SIDCalibrationDataReader` to load `.npz` patches directly, switched `quantize_static` from invalid `QuantFormat=QuantType.QInt8` to proper `QuantFormat.QDQ` (`QInt8` weights/activations), and added `audit_fp32_vs_int8` measuring output agreement PSNR, MAE, and CPU latency. Added `edge_opt/calibration_samples/*.npz` to `.gitignore`.
+  2. Multi-Backend Evaluation & Leak-Free Split (`model/evaluate.py`): Passed explicit `--split` (default `"test"`) to `SIDSonyDataset`, added `evaluate_onnx_model` + `--onnx-fp32` / `--onnx-int8` flags to benchmark PyTorch FP32, ONNX FP32, and ONNX INT8 side-by-side with exact `quantization_delta_psnr_db` and `quantization_delta_ssim` in Markdown/LaTeX tables, and added loud failure on pre-`f56bf4c` legacy checkpoints unless `--allow-legacy-checkpoint` is explicitly passed.
+  3. Full-State Training & Kaggle Notebook Resume (`model/train.py`, `notebooks/train_lumacam_kaggle.ipynb`): Persisted and restored `scheduler_g/d` and `scaler_g/d` states (with epoch fast-forwarding for legacy checkpoints and loud `FileNotFoundError` when `--resume` path is missing), raised Kaggle notebook target to `150` epochs across full `val` split, auto-resumed `lumacam_latest.pt`, and added post-training Cell 9 (`export_onnx.py` -> `quantize_int8.py --extract-calibration` -> `evaluate.py --split test`).
+  4. Unit Tests (`tests/unit/test_quantize_int8.py`, `tests/unit/test_evaluate.py`): Added tests for calibration `.npz` extraction/loading, missing `data_root` failure, FP32-vs-INT8 parity audit, ONNX benchmark table formatting, and strict checkpoint incompatibility errors.
+- **Files:** `.gitignore`, `edge_opt/quantize_int8.py`, `model/evaluate.py`, `model/train.py`, `notebooks/train_lumacam_kaggle.ipynb`, `tests/unit/test_quantize_int8.py`, `tests/unit/test_evaluate.py`, `AGENTS.md`, `CHANGELOG.md`.
+- **Verification:** Ran `.\.venv\Scripts\python.exe -m pytest tests/unit -v`, `edge_opt/quantize_int8.py --extract-calibration --samples 10` (31.16 MB -> 7.94 MB, -74.5%, FP32/INT8 agreement PSNR 46.52 dB), and `model/evaluate.py --checkpoint checkpoints/lumacam_best.pt --allow-legacy-checkpoint --samples 10 --onnx-fp32 edge_opt/models/lumacam_generator.onnx --onnx-int8 edge_opt/models/lumacam_generator_int8.onnx` (ONNX Delta PSNR -0.05 dB).
+- **Impact / Follow-ups:** Ready to run `notebooks/train_lumacam_kaggle.ipynb` cleanly for 150 epochs on Kaggle P100 without optimizer/scheduler drift across sessions, producing aligned FP32/INT8 models and verified `1xxxx` test-split metrics.
+
 ### Chore — Repository Cleanup & Documentation Synchronization (Team 21)
 
 - **What / Why:** Removed accumulated duplicate artifacts, executed one-off patch scripts, and unused Flutter desktop/web template directories, and synchronized top-level project documentation with the actual repository state:
