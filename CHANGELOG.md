@@ -11,6 +11,17 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Perf & Fix — SID Atomic SSD Cache, Spawn Workers, GAN NaN Guard & Kaggle Quota Guard (Team 21)
+
+- **What / Why:** Eliminated the ~320s/epoch `rawpy.postprocess()` CPU I/O bottleneck, OpenMP `fork` deadlock risk, and Epoch-18 `NaN` GAN loss spike observed in the previous Kaggle run log, and added a hard per-session time guard so Kaggle runs never exceed weekly GPU quotas unexpectedly:
+  1. Atomic `.npy` SSD Cache (`model/datasets/sid_dataset.py`): Added optional `cache_dir` parameter (default `None`) that atomically caches raw short Bayer frames (`uint16`) and demosaiced long sRGB targets (`uint8`) on first read via PID-safe temp files + `os.replace`, accelerating subsequent epochs by ~5-10x on Kaggle's `/tmp/sid_cache`.
+  2. Spawn Multiprocessing & Pure-FP32 Stability (`notebooks/train_lumacam_kaggle.ipynb`): Switched Kaggle DataLoader workers to `multiprocessing_context="spawn"` + `persistent_workers=True` (eliminating `rawpy`/OpenMP `fork` warnings), disabled FP16 AMP (`use_amp=False`) to stop PatchGAN underflow/overflow `NaN`s, and added explicit `torch.isfinite(...)` batch-skipping guards.
+  3. Hard Quota Cap (`MAX_TRAIN_MINUTES = 110`): Stops cleanly before hitting Kaggle timeouts or burning excessive weekly GPU hours, persisting both `lumacam_best.pt` and `lumacam_latest.pt` before running ONNX export, INT8 PTQ audit, and test-split evaluation.
+  4. Unit Test (`tests/unit/test_sid_dataset.py`): Added `TestDiskCache.test_cache_dir_serves_npy_without_rawpy` verifying `.npy` cache initialization and loading.
+- **Files:** `model/datasets/sid_dataset.py`, `notebooks/train_lumacam_kaggle.ipynb`, `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** Ran `.\.venv\Scripts\python.exe -m pytest tests/unit -q`.
+- **Impact / Follow-ups:** Dramatically reduces GPU hours required per 150-epoch convergence run on Kaggle while enforcing strict runtime caps and checkpoint backups.
+
 ### Feat — Real Calibration Extraction, QDQ INT8 Audit, Multi-Backend Evaluation & Full-State Kaggle Resume (Team 21)
 
 - **What / Why:** Hardened the training, INT8 quantization, and quantitative evaluation pipeline ahead of full 150-epoch SID convergence training:

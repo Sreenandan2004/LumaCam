@@ -123,5 +123,24 @@ class TestInputClipping(unittest.TestCase):
         self.assertAlmostEqual(float(out.max()), 3.0, places=5)
 
 
+class TestDiskCache(_FakeSonyTree):
+    def test_cache_dir_serves_npy_without_rawpy(self):
+        import numpy as np
+
+        cache_dir = self.root / "sid_cache"
+        dataset = SIDSonyDataset(self.sony, split="train", patch_size=64, is_train=False, cache_dir=cache_dir)
+        self.assertTrue((cache_dir / "short").is_dir())
+        self.assertTrue((cache_dir / "long").is_dir())
+
+        short_p, long_p, _, _ = dataset.file_pairs[0]
+        np.save(cache_dir / "short" / f"{short_p.stem}.npy", np.full((128, 128), 600, dtype=np.uint16))
+        np.save(cache_dir / "long" / f"{long_p.stem}.npy", np.full((128, 128, 3), 128, dtype=np.uint8))
+
+        bayer_in, target_rgb, alpha = dataset[0]
+        self.assertEqual(bayer_in.shape, (4, 32, 32))
+        self.assertEqual(target_rgb.shape, (3, 64, 64))
+        self.assertAlmostEqual(float(alpha.item()), 100.0, places=4)
+
+
 if __name__ == "__main__":
     unittest.main()
