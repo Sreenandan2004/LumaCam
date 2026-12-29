@@ -5,26 +5,40 @@ import '../../core/services/camera2_service.dart';
 import '../widgets/before_after_slider.dart';
 
 /// Screen displayed immediately after shutter capture.
-/// Allows full review of the low-light enhanced photograph, before/after split inspection,
-/// and dynamic post-capture exposure adjustment.
+/// Shows real measured capture telemetry (latency, frame count, mean luma, ISO/shutter)
+/// and only renders PSNR/SSIM when a reference ground-truth measurement is supplied.
 class CapturedPreviewScreen extends StatefulWidget {
   final Uint8List? imageBytes;
   final Uint8List? beforeBytes;
   final double initialAlpha;
-  final double latencyMs;
-  final double psnr;
-  final double ssim;
+  final double? latencyMs;
+  final double? psnr;
+  final double? ssim;
+  final int framesIntegrated;
+  final double? meanLuma;
+  final double zoomRatio;
+  final int? iso;
+  final int? exposureTimeNs;
   final bool isRaw;
+  final bool ispApplied;
+  final ValueChanged<String>? onPhotoSaved;
 
   const CapturedPreviewScreen({
     super.key,
     this.imageBytes,
     this.beforeBytes,
     required this.initialAlpha,
-    required this.latencyMs,
-    required this.psnr,
-    required this.ssim,
+    this.latencyMs,
+    this.psnr,
+    this.ssim,
+    this.framesIntegrated = 0,
+    this.meanLuma,
+    this.zoomRatio = 1.0,
+    this.iso,
+    this.exposureTimeNs,
     required this.isRaw,
+    this.ispApplied = true,
+    this.onPhotoSaved,
   });
 
   @override
@@ -42,6 +56,13 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
     _currentAlpha = widget.initialAlpha;
   }
 
+  String _formatShutter(int? ns) {
+    if (ns == null || ns <= 0) return 'AUTO';
+    final sec = ns / 1e9;
+    if (sec >= 0.5) return '${sec.toStringAsFixed(1)}s';
+    return '1/${(1.0 / sec).round()}s';
+  }
+
   void _handleSave() async {
     if (_isSaving) return;
     setState(() => _isSaving = true);
@@ -52,6 +73,9 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
         final service = Camera2Service();
         final fileName = 'LumaCam_ISP_${DateTime.now().millisecondsSinceEpoch}';
         final savedUri = await service.saveImageToGallery(bytesToSave, title: fileName);
+        if (savedUri != null) {
+          widget.onPhotoSaved?.call(savedUri);
+        }
 
         if (mounted) {
           setState(() => _isSaving = false);
@@ -77,14 +101,14 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
           );
         }
       } else {
-        await Future.delayed(const Duration(milliseconds: 300));
+        await Future.delayed(const Duration(milliseconds: 200));
         if (mounted) {
           setState(() => _isSaving = false);
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
               backgroundColor: GCamColors.surfaceElevated,
               content: Text(
-                'Demo photo saved to Pictures/LumaCam',
+                'Demo preview (no live capture bytes to save)',
                 style: TextStyle(color: GCamColors.textPrimary, fontSize: 12),
               ),
               duration: Duration(seconds: 2),
@@ -108,21 +132,27 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
   @override
   Widget build(BuildContext context) {
     final brightnessScale = (_currentAlpha / 100.0).clamp(0.6, 2.0);
+    final primaryMetricText = (widget.psnr != null && widget.ssim != null)
+        ? 'PSNR: ${widget.psnr!.toStringAsFixed(1)} dB | SSIM: ${widget.ssim!.toStringAsFixed(3)}'
+        : 'Frames: ${widget.framesIntegrated} | Luma: ${widget.meanLuma != null ? widget.meanLuma!.toStringAsFixed(1) : '--'} | Zoom: ${widget.zoomRatio.toStringAsFixed(1)}x';
+
+    final latencyLabel =
+        widget.latencyMs != null ? '${widget.latencyMs!.toStringAsFixed(1)} ms' : 'Simulator';
+    final exposureInfo = widget.iso != null
+        ? ' | ISO ${widget.iso} • ${_formatShutter(widget.exposureTimeNs)}'
+        : '';
+    final ispLabel = widget.ispApplied ? 'ISP On' : 'ISP Bypassed';
 
     return Scaffold(
       backgroundColor: GCamColors.backgroundDark,
       body: SafeArea(
         child: Column(
           children: [
-            // Top App Bar
             _buildTopBar(context),
-
-            // Main Preview Area
             Expanded(
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Captured Photo View
                   Center(
                     child: _showSplitComparison
                         ? BeforeAfterSlider(
@@ -130,8 +160,8 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
                             afterImageBytes: widget.imageBytes,
                             beforeImagePath: 'assets/samples/dark_raw.png',
                             afterImagePath: 'assets/samples/lumacam_isp.png',
-                            beforeLabel: 'SENSOR RAW (DARK)',
-                            afterLabel: 'LUMACAM + FLAGSHIP ISP',
+                            beforeLabel: 'SENSOR BASELINE',
+                            afterLabel: widget.ispApplied ? 'LUMACAM + ISP' : 'RAW ANCHOR',
                           )
                         : ColorFiltered(
                             colorFilter: ColorFilter.matrix([
@@ -152,7 +182,7 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
                           ),
                   ),
 
-                  // Telemetry Badge Top-Left
+                  // Measured Telemetry Badge (Top-Left)
                   Positioned(
                     top: 16,
                     left: 16,
@@ -173,7 +203,7 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
                               const Icon(Icons.auto_fix_high_rounded, color: GCamColors.accentYellow, size: 14),
                               const SizedBox(width: 6),
                               Text(
-                                'PSNR: ${widget.psnr.toStringAsFixed(1)} dB | SSIM: ${widget.ssim.toStringAsFixed(3)}',
+                                primaryMetricText,
                                 style: const TextStyle(
                                   color: GCamColors.textPrimary,
                                   fontSize: 11,
@@ -184,7 +214,7 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Latency: ${widget.latencyMs.toStringAsFixed(1)} ms | ISP: Bilateral + Unsharp Deblur',
+                            'Latency: $latencyLabel$exposureInfo | $ispLabel',
                             style: const TextStyle(
                               color: GCamColors.textSecondary,
                               fontSize: 10,
@@ -240,8 +270,6 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
                 ],
               ),
             ),
-
-            // Bottom Control Bar
             _buildBottomBar(context),
           ],
         ),
@@ -307,7 +335,6 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
-          // Retake Button
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               side: const BorderSide(color: Colors.white24),
@@ -318,8 +345,6 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
             label: const Text('Retake', style: TextStyle(color: GCamColors.textPrimary)),
             onPressed: () => Navigator.pop(context),
           ),
-
-          // Save / Export Button
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
               backgroundColor: GCamColors.accentGreen,

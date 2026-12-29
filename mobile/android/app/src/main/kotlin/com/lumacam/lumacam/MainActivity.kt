@@ -3,6 +3,8 @@ package com.lumacam.lumacam
 import android.Manifest
 import android.content.ContentValues
 import android.content.pm.PackageManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -41,11 +43,51 @@ class MainActivity : FlutterActivity() {
                     val alpha = call.argument<Double>("alpha") ?: 100.0
                     camera2RawController?.setExposureAlpha(alpha, result)
                 }
+                "setZoom" -> {
+                    val zoomRatio = call.argument<Double>("zoomRatio") ?: 1.0
+                    camera2RawController?.setZoom(zoomRatio, result)
+                }
+                "setFocusPoint" -> {
+                    val x = call.argument<Double>("x") ?: 0.5
+                    val y = call.argument<Double>("y") ?: 0.5
+                    val quarterTurns = call.argument<Int>("quarterTurns") ?: 0
+                    camera2RawController?.setFocusPoint(x, y, quarterTurns, result)
+                }
+                "setManualExposure" -> {
+                    val manual = call.argument<Boolean>("manual") ?: false
+                    val iso = call.argument<Int>("iso")
+                    val exposureTimeNs = call.argument<Number>("exposureTimeNs")?.toLong()
+                    camera2RawController?.setManualExposure(manual, iso, exposureTimeNs, result)
+                }
+                "getTelemetry" -> {
+                    camera2RawController?.getTelemetry(result)
+                }
                 "captureImage" -> {
                     val alpha = call.argument<Double>("alpha") ?: 100.0
                     val quarterTurns = call.argument<Int>("quarterTurns") ?: 0
                     val mode = call.argument<String>("mode") ?: "NIGHT SIGHT"
-                    camera2RawController?.captureImage(alpha, quarterTurns, mode, result)
+                    val applyIsp = call.argument<Boolean>("applyIsp") ?: true
+                    camera2RawController?.captureImage(alpha, quarterTurns, mode, applyIsp, result)
+                }
+                "openGallery" -> {
+                    val uriStr = call.argument<String>("uri")
+                    try {
+                        val intent = if (!uriStr.isNullOrBlank()) {
+                            Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(Uri.parse(uriStr), "image/*")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                        } else {
+                            Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+                            }
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to open gallery viewer", e)
+                        result.error("GALLERY_ERROR", e.message, null)
+                    }
                 }
                 "saveImageToGallery" -> {
                     val bytes = call.argument<ByteArray>("imageBytes")

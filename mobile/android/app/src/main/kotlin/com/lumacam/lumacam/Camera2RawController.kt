@@ -4,17 +4,18 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
-import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
@@ -26,8 +27,8 @@ import android.view.Surface
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -35,14 +36,10 @@ import kotlin.math.min
  * Camera2RawController
  * Production Android Camera2 engine for Google Pixel 7:
  * 1. Streams zero-copy live preview at 30-60 FPS directly into Flutter TextureRegistry.
- * 2. Employs hardware Auto-Exposure (AE) with dynamic EV bias so feed never blows out or turns black.
- * 3. Supports authentic 2-3s Night Sight multi-frame photon accumulation capture.
- * 4. Runs an industry-leading Edge Flagship ISP pipeline:
- *    - Adaptive GCam S-curve exposure tone mapping.
- *    - Cross-bilateral edge-preserving spatial luminance denoising.
- *    - UV chrominance speckle elimination (zero color noise).
- *    - Unsharp mask Laplacian deblurring / high-frequency texture enhancement.
- *    - Auto White Balance and vibrancy color science.
+ * 2. Employs hardware Auto-Exposure (AE) with EV bias, or manual ISO/shutter in PRO mode.
+ * 3. Supports SCALER_CROP_REGION zoom (1x/2x+), tap-to-focus/AE metering, and Lucky Imaging burst.
+ * 4. Reports only real measured telemetry (latency, frame count, mean luma, sharpness, ISO, shutter)
+ *    with null for reference-based metrics (PSNR/SSIM) when no ground truth exists.
  */
 class Camera2RawController(
     private val activity: Activity,
@@ -52,6 +49,10 @@ class Camera2RawController(
     companion object {
         private const val TAG = "Camera2RawController"
         private const val NIGHT_SIGHT_BURST_FRAMES = 6
+        private const val MIN_ISO_FALLBACK = 50
+        private const val MAX_ISO_FALLBACK = 3200
+        private const val MIN_EXP_NS_FALLBACK = 1_000_000L // 1/1000s
+        private const val MAX_EXP_NS_FALLBACK = 250_000_000L // 1/4s
     }
 
     private val cameraManager: CameraManager =
@@ -68,6 +69,19 @@ class Camera2RawController(
     private var backgroundHandler: Handler? = null
 
     private var currentAlpha: Double = 100.0
+    private var currentZoomRatio: Float = 1.0f
+    private var maxDigitalZoom: Float = 2.0f
+    private var activeArraySize: Rect? = null
+    private var maxAfRegions: Int = 0
+    private var maxAeRegions: Int = 0
+
+    // Manual exposure state (PRO mode)
+    private var isManualExposure: Boolean = false
+    private var manualIso: Int = 400
+    private var manualExposureTimeNs: Long = 16_666_667L // 1/60s
+    private var isoRange: Range<Int>? = null
+    private var exposureTimeRangeNs: Range<Long>? = null
+
     private var isRawSupported: Boolean = false
     private var selectedCameraId: String = "0"
     private var previewWidth: Int = 1280
@@ -80,10 +94,14 @@ class Camera2RawController(
     private var aeCompensationRange: Range<Int>? = null
     private var aeCompensationStep: Rational? = null
 
-    // Telemetry
+    // Live hardware telemetry
     private var frameCount: Long = 0
     private var lastFpsTimestamp: Long = 0
-    private var currentFps: Double = 30.0
+    @Volatile private var currentFps: Double = 0.0
+    @Volatile private var lastObservedIso: Int? = null
+    @Volatile private var lastObservedExposureTimeNs: Long? = null
+    @Volatile private var lastEstimatedLuma: Double = 50.0
+    @Volatile private var lastCaptureLatencyMs: Double? = null
 
     // Night Sight Multi-Frame Burst Accumulator & Lucky Imaging
     private var isCapturingNightSight = AtomicBoolean(false)
@@ -91,7 +109,8 @@ class Camera2RawController(
     private var pendingCaptureAlpha: Double = 100.0
     private var pendingCaptureQuarterTurns: Int = 0
     private var pendingCaptureMode: String = "NIGHT SIGHT"
-    private var targetBurstFrames: Int = 6
+    private var pendingApplyIsp: Boolean = true
+    private var targetBurstFrames: Int = NIGHT_SIGHT_BURST_FRAMES
     private var captureStartTime: Long = 0
 
     private var burstFramesReceived: Int = 0
@@ -105,7 +124,26 @@ class Camera2RawController(
     private var bestAnchorY: IntArray? = null
     private var bestAnchorU: IntArray? = null
     private var bestAnchorV: IntArray? = null
-    private var lastEstimatedLuma: Double = 50.0
+
+    private val previewCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            captureResult: TotalCaptureResult
+        ) {
+            frameCount++
+            val now = System.currentTimeMillis()
+            if (lastFpsTimestamp == 0L) {
+                lastFpsTimestamp = now
+            } else if (now - lastFpsTimestamp >= 1000) {
+                currentFps = (frameCount * 1000.0) / (now - lastFpsTimestamp)
+                frameCount = 0
+                lastFpsTimestamp = now
+            }
+            captureResult.get(CaptureResult.SENSOR_SENSITIVITY)?.let { lastObservedIso = it }
+            captureResult.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { lastObservedExposureTimeNs = it }
+        }
+    }
 
     private fun startBackgroundThread() {
         if (backgroundThread == null) {
@@ -126,37 +164,40 @@ class Camera2RawController(
     }
 
     /**
-     * Initializes Camera2 and returns session parameters to Flutter.
+     * Initializes Camera2 and returns session parameters and hardware capabilities to Flutter.
      */
     @SuppressLint("MissingPermission")
     fun initialize(result: MethodChannel.Result) {
         startBackgroundThread()
 
         try {
-            // Find back-facing camera
             for (id in cameraManager.cameraIdList) {
                 val characteristics = cameraManager.getCameraCharacteristics(id)
                 val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
                 if (facing == CameraCharacteristics.LENS_FACING_BACK) {
                     selectedCameraId = id
                     sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+                    activeArraySize = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                    maxDigitalZoom = (characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 2.0f)
+                        .coerceAtLeast(1.0f)
+                    maxAfRegions = characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0
+                    maxAeRegions = characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0
+                    isoRange = characteristics.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                    exposureTimeRangeNs = characteristics.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+
+                    // Clamp initial manual exposure defaults to sensor capabilities
+                    isoRange?.let { manualIso = manualIso.coerceIn(it.lower, it.upper) }
+                    exposureTimeRangeNs?.let { manualExposureTimeNs = manualExposureTimeNs.coerceIn(it.lower, it.upper) }
 
                     // Probe RAW_SENSOR capability
                     val capabilities = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                    if (capabilities != null) {
-                        for (cap in capabilities) {
-                            if (cap == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) {
-                                isRawSupported = true
-                                break
-                            }
-                        }
-                    }
+                    isRawSupported = capabilities?.any {
+                        it == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW
+                    } ?: false
 
-                    // Query hardware AE exposure compensation ranges
                     aeCompensationRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
                     aeCompensationStep = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
 
-                    // Choose supported preview and capture sizes
                     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                     if (map != null) {
                         val surfaceSizes = map.getOutputSizes(SurfaceTexture::class.java)
@@ -177,13 +218,11 @@ class Camera2RawController(
                 }
             }
 
-            // Create SurfaceTexture entry registered with Flutter engine
             surfaceTextureEntry = textureRegistry.createSurfaceTexture()
             val surfaceTexture = surfaceTextureEntry!!.surfaceTexture()
             surfaceTexture.setDefaultBufferSize(previewWidth, previewHeight)
             previewSurface = Surface(surfaceTexture)
 
-            // Setup ImageReader for still sensor capture & multi-frame Night Sight burst
             imageReader = ImageReader.newInstance(captureWidth, captureHeight, ImageFormat.YUV_420_888, 4)
             imageReader?.setOnImageAvailableListener({ reader ->
                 val image = reader.acquireLatestImage()
@@ -198,7 +237,6 @@ class Camera2RawController(
                 }
             }, backgroundHandler)
 
-            // Open camera device
             cameraManager.openCamera(selectedCameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     cameraDevice = camera
@@ -218,7 +256,6 @@ class Camera2RawController(
                     }
                 }
             }, backgroundHandler)
-
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initialize Camera2", e)
             result.error("INIT_FAILED", e.message, null)
@@ -236,38 +273,34 @@ class Camera2RawController(
                         cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(previewSurface!!)
                             applyLiveExposureSettings(this, currentAlpha)
+                            applyZoomCrop(this, currentZoomRatio)
                         }
 
                     session.setRepeatingRequest(
                         previewRequestBuilder!!.build(),
-                        object : CameraCaptureSession.CaptureCallback() {
-                            override fun onCaptureCompleted(
-                                session: CameraCaptureSession,
-                                request: CaptureRequest,
-                                captureResult: TotalCaptureResult
-                            ) {
-                                frameCount++
-                                val now = System.currentTimeMillis()
-                                if (now - lastFpsTimestamp >= 1000) {
-                                    currentFps = (frameCount * 1000.0) / (now - lastFpsTimestamp)
-                                    frameCount = 0
-                                    lastFpsTimestamp = now
-                                }
-                            }
-                        },
+                        previewCaptureCallback,
                         backgroundHandler
                     )
 
-                    // Return session parameters to Flutter
+                    val minIso = isoRange?.lower ?: MIN_ISO_FALLBACK
+                    val maxIso = isoRange?.upper ?: MAX_ISO_FALLBACK
+                    val minExp = exposureTimeRangeNs?.lower ?: MIN_EXP_NS_FALLBACK
+                    val maxExp = exposureTimeRangeNs?.upper ?: MAX_EXP_NS_FALLBACK
+
                     activity.runOnUiThread {
                         val response = mapOf(
                             "textureId" to surfaceTextureEntry!!.id(),
                             "previewWidth" to previewWidth,
                             "previewHeight" to previewHeight,
                             "isRawSupported" to isRawSupported,
-                            "sensorName" to if (isRawSupported) "Google Pixel 7 (Level 3 RAW_SENSOR)" else "Camera2 Standard",
+                            "sensorName" to if (isRawSupported) "Camera2 Level 3 (RAW_SENSOR)" else "Camera2 Standard",
                             "fps" to currentFps,
-                            "sensorOrientation" to sensorOrientation
+                            "sensorOrientation" to sensorOrientation,
+                            "maxDigitalZoom" to maxDigitalZoom.toDouble(),
+                            "minIso" to minIso,
+                            "maxIso" to maxIso,
+                            "minExposureTimeNs" to minExp,
+                            "maxExposureTimeNs" to maxExp
                         )
                         result.success(response)
                     }
@@ -288,65 +321,231 @@ class Camera2RawController(
     }
 
     /**
-     * Applies hardware Auto-Exposure (AE) with continuous autofocus and auto white balance.
-     * Modulates hardware EV exposure compensation smoothly based on user exposure alpha.
-     * Prevents the preview from blowing out in bright scenes or turning pitch black in dark rooms.
+     * Computes a centered SCALER_CROP_REGION rectangle for the requested zoom ratio.
+     */
+    private fun computeCropRegion(zoomRatio: Float): Rect? {
+        val active = activeArraySize ?: return null
+        val clampedZoom = zoomRatio.coerceIn(1.0f, maxDigitalZoom)
+        val cropW = (active.width() / clampedZoom).toInt().coerceAtLeast(1)
+        val cropH = (active.height() / clampedZoom).toInt().coerceAtLeast(1)
+        val left = active.left + (active.width() - cropW) / 2
+        val top = active.top + (active.height() - cropH) / 2
+        return Rect(left, top, left + cropW, top + cropH)
+    }
+
+    private fun applyZoomCrop(builder: CaptureRequest.Builder, zoomRatio: Float) {
+        val crop = computeCropRegion(zoomRatio) ?: return
+        builder.set(CaptureRequest.SCALER_CROP_REGION, crop)
+    }
+
+    /**
+     * Applies hardware AE (with EV bias) or manual ISO/shutter exposure when PRO manual mode is active.
      */
     private fun applyLiveExposureSettings(builder: CaptureRequest.Builder, alpha: Double) {
         try {
             builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
 
-            // Smooth exposure compensation mapped around 100x baseline
-            if (aeCompensationRange != null && aeCompensationRange!!.lower != 0) {
+            if (isManualExposure) {
+                val safeIso = isoRange?.let { manualIso.coerceIn(it.lower, it.upper) } ?: manualIso
+                val safeExp = exposureTimeRangeNs?.let { manualExposureTimeNs.coerceIn(it.lower, it.upper) }
+                    ?: manualExposureTimeNs
+                builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY, safeIso)
+                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, safeExp)
+                return
+            }
+
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            val compRange = aeCompensationRange
+            if (compRange != null && (compRange.lower != 0 || compRange.upper != 0)) {
                 val normalized = ((alpha - 100.0) / 100.0).coerceIn(-1.0, 2.0)
                 val targetStep = if (normalized >= 0) {
-                    (normalized * aeCompensationRange!!.upper).toInt().coerceIn(0, aeCompensationRange!!.upper)
+                    (normalized * compRange.upper).toInt().coerceIn(0, compRange.upper)
                 } else {
-                    ((-normalized) * aeCompensationRange!!.lower).toInt().coerceIn(aeCompensationRange!!.lower, 0)
+                    ((-normalized) * compRange.lower).toInt().coerceIn(compRange.lower, 0)
                 }
                 builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, targetStep)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not set AE compensation", e)
+            Log.w(TAG, "Could not apply exposure settings", e)
+        }
+    }
+
+    private fun pushRepeatingPreview() {
+        val builder = previewRequestBuilder ?: return
+        val session = captureSession ?: return
+        applyLiveExposureSettings(builder, currentAlpha)
+        applyZoomCrop(builder, currentZoomRatio)
+        session.setRepeatingRequest(builder.build(), previewCaptureCallback, backgroundHandler)
+    }
+
+    fun setExposureAlpha(alpha: Double, result: MethodChannel.Result) {
+        this.currentAlpha = alpha
+        try {
+            pushRepeatingPreview()
+            result.success(true)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update exposure live", e)
+            result.error("EXPOSURE_FAILED", e.message, null)
         }
     }
 
     /**
-     * Updates user exposure amplification factor alpha in real time.
+     * Updates digital zoom via SCALER_CROP_REGION on both live preview and subsequent captures.
      */
-    fun setExposureAlpha(alpha: Double, result: MethodChannel.Result) {
-        this.currentAlpha = alpha
+    fun setZoom(zoomRatio: Double, result: MethodChannel.Result) {
+        currentZoomRatio = zoomRatio.toFloat().coerceIn(1.0f, maxDigitalZoom)
         try {
-            if (previewRequestBuilder != null && captureSession != null) {
-                applyLiveExposureSettings(previewRequestBuilder!!, alpha)
-                captureSession?.setRepeatingRequest(previewRequestBuilder!!.build(), null, backgroundHandler)
+            pushRepeatingPreview()
+            result.success(currentZoomRatio.toDouble())
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update zoom", e)
+            result.error("ZOOM_FAILED", e.message, null)
+        }
+    }
+
+    /**
+     * Sets manual ISO and shutter speed (PRO mode) or returns to hardware Auto-Exposure.
+     */
+    fun setManualExposure(
+        manual: Boolean,
+        iso: Int?,
+        exposureTimeNs: Long?,
+        result: MethodChannel.Result
+    ) {
+        isManualExposure = manual
+        if (iso != null) {
+            manualIso = isoRange?.let { iso.coerceIn(it.lower, it.upper) } ?: iso
+        }
+        if (exposureTimeNs != null) {
+            manualExposureTimeNs = exposureTimeRangeNs?.let {
+                exposureTimeNs.coerceIn(it.lower, it.upper)
+            } ?: exposureTimeNs
+        }
+        try {
+            pushRepeatingPreview()
+            result.success(
+                mapOf(
+                    "manual" to isManualExposure,
+                    "iso" to manualIso,
+                    "exposureTimeNs" to manualExposureTimeNs
+                )
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update manual exposure", e)
+            result.error("MANUAL_EXPOSURE_FAILED", e.message, null)
+        }
+    }
+
+    /**
+     * Triggers tap-to-focus and AE metering around a normalized viewfinder coordinate (0..1, 0..1).
+     */
+    fun setFocusPoint(normX: Double, normY: Double, quarterTurns: Int, result: MethodChannel.Result) {
+        val builder = previewRequestBuilder
+        val session = captureSession
+        val crop = computeCropRegion(currentZoomRatio) ?: activeArraySize
+        if (builder == null || session == null || crop == null) {
+            result.success(false)
+            return
+        }
+
+        try {
+            val u = normX.coerceIn(0.0, 1.0)
+            val v = normY.coerceIn(0.0, 1.0)
+            // Transform UI coordinates into sensor coordinate space based on orientation
+            val rot = (sensorOrientation + quarterTurns * 90) % 360
+            val (sx, sy) = when (rot) {
+                90 -> Pair(v, 1.0 - u)
+                180 -> Pair(1.0 - u, 1.0 - v)
+                270 -> Pair(1.0 - v, u)
+                else -> Pair(u, v)
             }
+
+            val boxW = max(1, (crop.width() * 0.14).toInt())
+            val boxH = max(1, (crop.height() * 0.14).toInt())
+            val centerX = (crop.left + sx * crop.width()).toInt()
+            val centerY = (crop.top + sy * crop.height()).toInt()
+            val left = (centerX - boxW / 2).coerceIn(crop.left, crop.right - boxW)
+            val top = (centerY - boxH / 2).coerceIn(crop.top, crop.bottom - boxH)
+            val meteringRect = MeteringRectangle(
+                left, top, boxW, boxH, MeteringRectangle.METERING_WEIGHT_MAX - 1
+            )
+            val regions = arrayOf(meteringRect)
+
+            if (maxAfRegions > 0) builder.set(CaptureRequest.CONTROL_AF_REGIONS, regions)
+            if (maxAeRegions > 0 && !isManualExposure) builder.set(CaptureRequest.CONTROL_AE_REGIONS, regions)
+
+            // Trigger one-shot AF scan at tapped point
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+            builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadataCompat.AF_TRIGGER_START)
+            session.capture(builder.build(), previewCaptureCallback, backgroundHandler)
+
+            // Resume repeating request with updated metering regions and idle AF trigger
+            builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadataCompat.AF_TRIGGER_IDLE)
+            session.setRepeatingRequest(builder.build(), previewCaptureCallback, backgroundHandler)
+
+            // Return to continuous AF after 3 seconds so viewfinder stays responsive
+            backgroundHandler?.postDelayed({
+                try {
+                    previewRequestBuilder?.let { b ->
+                        b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                        b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadataCompat.AF_TRIGGER_IDLE)
+                        captureSession?.setRepeatingRequest(b.build(), previewCaptureCallback, backgroundHandler)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to restore continuous AF", e)
+                }
+            }, 3000L)
+
             result.success(true)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to update exposure live", e)
-            result.success(true)
+            Log.w(TAG, "Failed to set focus point", e)
+            result.error("FOCUS_FAILED", e.message, null)
         }
+    }
+
+    /**
+     * Returns real measured live hardware telemetry (no fabricated PSNR/SSIM values).
+     */
+    fun getTelemetry(result: MethodChannel.Result) {
+        result.success(
+            mapOf(
+                "fps" to currentFps,
+                "iso" to lastObservedIso,
+                "exposureTimeNs" to lastObservedExposureTimeNs,
+                "meanLuma" to lastEstimatedLuma,
+                "zoomRatio" to currentZoomRatio.toDouble(),
+                "lastCaptureLatencyMs" to lastCaptureLatencyMs,
+                "isManualExposure" to isManualExposure,
+                "isRawSupported" to isRawSupported
+            )
+        )
     }
 
     /**
      * Starts adaptive burst capture:
-     * - BURST mode: Rapid 3-frame freeze capture (<250ms), zero handshake motion smear.
+     * - BURST mode: Rapid 3-frame freeze capture.
      * - NIGHT SIGHT mode: Adaptive 3-to-6 frame integration based on real-time scene lux.
-     * - PRO mode: 4-frame capture with tactile alpha control.
+     * - PRO mode: 4-frame capture honoring manual ISO/shutter settings.
      */
-    fun captureImage(alpha: Double, quarterTurns: Int, mode: String, result: MethodChannel.Result) {
+    fun captureImage(
+        alpha: Double,
+        quarterTurns: Int,
+        mode: String,
+        applyIsp: Boolean,
+        result: MethodChannel.Result
+    ) {
         val captureAlpha = if (alpha > 0) alpha else currentAlpha
 
         if (cameraDevice == null || captureSession == null || imageReader == null) {
-            deliverFallbackCapture(captureAlpha, result)
+            deliverFallbackCapture(captureAlpha, result, "Camera session unavailable")
             return
         }
 
         if (!isCapturingNightSight.compareAndSet(false, true)) {
-            deliverFallbackCapture(captureAlpha, result)
+            deliverFallbackCapture(captureAlpha, result, "Capture already in progress")
             return
         }
 
@@ -354,6 +553,7 @@ class Camera2RawController(
         pendingCaptureAlpha = captureAlpha
         pendingCaptureQuarterTurns = quarterTurns
         pendingCaptureMode = mode
+        pendingApplyIsp = applyIsp
         captureStartTime = System.currentTimeMillis()
 
         burstFramesReceived = 0
@@ -366,46 +566,39 @@ class Camera2RawController(
         accumulatedV = null
         initialBeforeBytes = null
 
-        // Determine target burst count adaptively
         targetBurstFrames = when {
-            mode.contains("BURST") -> 3 // Fast instant freeze (<250ms), zero handshake blur
+            mode.contains("BURST") -> 3
             mode.contains("PRO") -> 4
-            else -> if (lastEstimatedLuma > 45.0) 3 else NIGHT_SIGHT_BURST_FRAMES // Adaptive: 3 frames if well-lit, 6 if pitch dark
+            else -> if (lastEstimatedLuma > 45.0) 3 else NIGHT_SIGHT_BURST_FRAMES
         }
 
         try {
-            // Trigger multi-frame burst sequence to collect photon accumulation
             val burstRequests = ArrayList<CaptureRequest>()
             for (i in 0 until targetBurstFrames) {
                 val requestBuilder = cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(imageReader!!.surface)
                     applyLiveExposureSettings(this, captureAlpha)
+                    applyZoomCrop(this, currentZoomRatio)
                 }
                 burstRequests.add(requestBuilder.build())
             }
 
             captureSession?.captureBurst(burstRequests, null, backgroundHandler)
 
-            // Watchdog: Finalize if frames take longer than expected
             val watchdogTimeout = if (mode.contains("BURST")) 1200L else 3500L
             backgroundHandler?.postDelayed({
                 if (isCapturingNightSight.get()) {
                     finalizeNightSightCapture()
                 }
             }, watchdogTimeout)
-
         } catch (e: Exception) {
             Log.e(TAG, "Error triggering burst capture", e)
             isCapturingNightSight.set(false)
             pendingCaptureResult = null
-            deliverFallbackCapture(captureAlpha, result)
+            deliverFallbackCapture(captureAlpha, result, e.message)
         }
     }
 
-    /**
-     * Receives and integrates incoming frames across the exposure window.
-     * Implements Lucky Imaging by identifying and retaining the sharpest anchor frame.
-     */
     private fun handleNightSightBurstFrame(image: Image) {
         val width = image.width
         val height = image.height
@@ -434,7 +627,6 @@ class Camera2RawController(
             accumulatedV = LongArray(uvW * uvH)
         }
 
-        // 1. Read Y plane and accumulate
         val yCurrent = IntArray(width * height)
         for (y in 0 until height) {
             val rowStart = y * yRowStride
@@ -446,7 +638,6 @@ class Camera2RawController(
             }
         }
 
-        // 2. Read U & V planes and accumulate
         val uCurrent = IntArray(uvW * uvH)
         val vCurrent = IntArray(uvW * uvH)
         for (y in 0 until uvH) {
@@ -463,7 +654,7 @@ class Camera2RawController(
             }
         }
 
-        // 3. Lucky Imaging: Measure high-frequency gradient energy to find the sharpest anchor frame
+        // Lucky Imaging: gradient energy sharpness score
         var frameSharpness = 0L
         val step = 4
         for (y in 0 until height - step step step) {
@@ -473,18 +664,17 @@ class Camera2RawController(
                 val center = yCurrent[r0 + x]
                 val right = yCurrent[r0 + x + step]
                 val down = yCurrent[r1 + x]
-                frameSharpness += kotlin.math.abs(right - center) + kotlin.math.abs(down - center)
+                frameSharpness += abs(right - center) + abs(down - center)
             }
         }
 
         if (frameSharpness > bestSharpnessScore || bestAnchorY == null) {
             bestSharpnessScore = frameSharpness
-            bestAnchorY = yCurrent.clone()
-            bestAnchorU = uCurrent.clone()
-            bestAnchorV = vCurrent.clone()
+            bestAnchorY = yCurrent
+            bestAnchorU = uCurrent
+            bestAnchorV = vCurrent
         }
 
-        // 4. Measure scene luminance on first frame for adaptive duration
         if (burstFramesReceived == 0) {
             var lumaSum = 0L
             val sampleStep = 16
@@ -493,21 +683,17 @@ class Camera2RawController(
             }
             lastEstimatedLuma = lumaSum.toDouble() / ((width * height + sampleStep - 1) / sampleStep)
             if (pendingCaptureMode.contains("NIGHT SIGHT") && lastEstimatedLuma > 45.0) {
-                targetBurstFrames = 3 // Well-lit scene: cap at 3 frames to avoid motion blur
+                targetBurstFrames = 3
             }
         }
 
         burstFramesReceived++
 
-        // Once full burst received, execute final Edge Flagship ISP
         if (burstFramesReceived >= targetBurstFrames) {
             finalizeNightSightCapture()
         }
     }
 
-    /**
-     * Generates authentic noisy underexposed sensor frame (Before).
-     */
     private fun generateBeforeBaselineJpeg(
         yData: IntArray,
         uData: IntArray,
@@ -540,20 +726,15 @@ class Camera2RawController(
         }
 
         val bitmap = Bitmap.createBitmap(beforePixels, width, height, Bitmap.Config.ARGB_8888)
-        val rotationAngle = getEffectiveCaptureRotation()
-        val uprightBitmap = rotateBitmap(bitmap, rotationAngle)
+        val uprightBitmap = rotateBitmap(bitmap, getEffectiveCaptureRotation())
         val stream = ByteArrayOutputStream()
         uprightBitmap.compress(Bitmap.CompressFormat.JPEG, 88, stream)
         val bytes = stream.toByteArray()
-        uprightBitmap.recycle()
+        if (uprightBitmap !== bitmap) uprightBitmap.recycle()
         bitmap.recycle()
         return bytes
     }
 
-    /**
-     * Executes the Edge Flagship ISP on the accumulated high-SNR multi-frame photon data.
-     * Preserves pristine optical sharpness via Lucky Imaging anchor fusion and noise-cored edge pop.
-     */
     private fun finalizeNightSightCapture() {
         if (!isCapturingNightSight.compareAndSet(true, false)) return
 
@@ -561,6 +742,7 @@ class Camera2RawController(
         pendingCaptureResult = null
 
         val alpha = pendingCaptureAlpha
+        val applyIsp = pendingApplyIsp
         val frames = max(1, burstFramesReceived)
         val width = captureWidth
         val height = captureHeight
@@ -571,148 +753,149 @@ class Camera2RawController(
         val uAcc = accumulatedU ?: LongArray(uvW * uvH)
         val vAcc = accumulatedV ?: LongArray(uvW * uvH)
 
-        // Average temporally integrated sensor values (eliminates Poisson shot noise by sqrt(frames))
         val yAveraged = IntArray(width * height) { (lumaAcc[it] / frames).toInt().coerceIn(0, 255) }
         val uAveraged = IntArray(uvW * uvH) { (uAcc[it] / frames).toInt().coerceIn(0, 255) }
         val vAveraged = IntArray(uvW * uvH) { (vAcc[it] / frames).toInt().coerceIn(0, 255) }
 
-        // Lucky Imaging: Use the sharpest anchor frame for raw detail, edge preservation & "Before" baseline
         val anchorY = bestAnchorY ?: yAveraged
         val anchorU = bestAnchorU ?: uAveraged
         val anchorV = bestAnchorV ?: vAveraged
 
-        // Generate authentic underexposed sensor snapshot from the sharpest anchor frame
         initialBeforeBytes = generateBeforeBaselineJpeg(anchorY, anchorU, anchorV, width, height, uvW)
 
-        // Step 1: Precompute Adaptive GCam S-Curve Tone Mapping Table with smooth highlight roll-off
-        val boostGain = 1.0 + (alpha / 45.0).coerceIn(0.2, 5.0)
-        val toneMapLut = IntArray(256)
-        for (i in 0..255) {
-            val norm = (i / 255.0) * boostGain
-            val mapped = 255.0 * (norm / (1.0 + 0.35 * norm))
-            toneMapLut[i] = mapped.toInt().coerceIn(0, 255)
-        }
-
-        // Step 2: Spatial Chrominance Denoising (3x3 Box Clean on averaged chroma)
-        val cleanU = IntArray(uvW * uvH)
-        val cleanV = IntArray(uvW * uvH)
-        for (y in 1 until uvH - 1) {
-            val row = y * uvW
-            for (x in 1 until uvW - 1) {
-                var sumU = 0
-                var sumV = 0
-                for (dy in -1..1) {
-                    val nRow = (y + dy) * uvW
-                    for (dx in -1..1) {
-                        sumU += uAveraged[nRow + (x + dx)]
-                        sumV += vAveraged[nRow + (x + dx)]
-                    }
-                }
-                cleanU[row + x] = sumU / 9
-                cleanV[row + x] = sumV / 9
-            }
-        }
-
-        // Step 3: Dual-Domain Edge Preservation & Detail Injection (+40% edge pop with noise coring)
         val afterPixels = IntArray(width * height)
 
-        for (y in 0 until height) {
-            val uvY = (y / 2).coerceIn(0, uvH - 1)
-            val yRow = y * width
-            val uvRow = uvY * uvW
-            val hasNeighborsY = (y in 1 until height - 1)
-
-            for (x in 0 until width) {
-                val anchorLum = anchorY[yRow + x]
-                val avgLum = yAveraged[yRow + x]
-
-                // Temporal edge preservation: if anchor and average differ by > 20 levels (motion/shake), stick to anchor!
-                val baseLum = if (kotlin.math.abs(anchorLum - avgLum) > 20) {
-                    anchorLum
-                } else {
-                    avgLum
+        if (!applyIsp) {
+            // Bypassed ISP: simple BT.601 decode of the sharpest anchor frame
+            for (y in 0 until height) {
+                val uvY = (y / 2).coerceIn(0, uvH - 1)
+                val yRow = y * width
+                val uvRow = uvY * uvW
+                for (x in 0 until width) {
+                    val uvX = (x / 2).coerceIn(0, uvW - 1)
+                    val c = anchorY[yRow + x] - 16
+                    val d = anchorU[uvRow + uvX] - 128
+                    val e = anchorV[uvRow + uvX] - 128
+                    val r = ((298 * c + 409 * e + 128) shr 8).coerceIn(0, 255)
+                    val g = ((298 * c - 100 * d - 208 * e + 128) shr 8).coerceIn(0, 255)
+                    val b = ((298 * c + 516 * d + 128) shr 8).coerceIn(0, 255)
+                    afterPixels[yRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
+            }
+        } else {
+            val boostGain = 1.0 + (alpha / 45.0).coerceIn(0.2, 5.0)
+            val toneMapLut = IntArray(256)
+            for (i in 0..255) {
+                val norm = (i / 255.0) * boostGain
+                val mapped = 255.0 * (norm / (1.0 + 0.35 * norm))
+                toneMapLut[i] = mapped.toInt().coerceIn(0, 255)
+            }
 
-                val lumaMapped = toneMapLut[baseLum]
-
-                // Local 4-neighborhood blur of the sharp anchor frame to isolate high frequencies
-                val localBlur: Double
-                if (hasNeighborsY && x in 1 until width - 1) {
-                    val yUp = anchorY[(y - 1) * width + x]
-                    val yDown = anchorY[(y + 1) * width + x]
-                    val yLeft = anchorY[yRow + (x - 1)]
-                    val yRight = anchorY[yRow + (x + 1)]
-                    localBlur = (yUp + yDown + yLeft + yRight) / 4.0
-                } else {
-                    localBlur = anchorLum.toDouble()
+            val cleanU = IntArray(uvW * uvH)
+            val cleanV = IntArray(uvW * uvH)
+            for (y in 1 until uvH - 1) {
+                val row = y * uvW
+                for (x in 1 until uvW - 1) {
+                    var sumU = 0
+                    var sumV = 0
+                    for (dy in -1..1) {
+                        val nRow = (y + dy) * uvW
+                        for (dx in -1..1) {
+                            sumU += uAveraged[nRow + (x + dx)]
+                            sumV += vAveraged[nRow + (x + dx)]
+                        }
+                    }
+                    cleanU[row + x] = sumU / 9
+                    cleanV[row + x] = sumV / 9
                 }
+            }
 
-                // High frequency detail from the raw sensor anchor
-                val rawHighFreq = anchorLum.toDouble() - localBlur
+            for (y in 0 until height) {
+                val uvY = (y / 2).coerceIn(0, uvH - 1)
+                val yRow = y * width
+                val uvRow = uvY * uvW
+                val hasNeighborsY = (y in 1 until height - 1)
 
-                // Noise coring: threshold small shot noise (< 3.0), amplify genuine edges & textures (>= 3.0)
-                val detailBoost = if (kotlin.math.abs(rawHighFreq) >= 3.0) {
-                    rawHighFreq * 1.40 // +40% edge pop on hair, eyes, fabric, contours
-                } else {
-                    rawHighFreq * 0.25 // suppress sensor floor noise
+                for (x in 0 until width) {
+                    val anchorLum = anchorY[yRow + x]
+                    val avgLum = yAveraged[yRow + x]
+                    val baseLum = if (abs(anchorLum - avgLum) > 20) anchorLum else avgLum
+                    val lumaMapped = toneMapLut[baseLum]
+
+                    val localBlur: Double = if (hasNeighborsY && x in 1 until width - 1) {
+                        val yUp = anchorY[(y - 1) * width + x]
+                        val yDown = anchorY[(y + 1) * width + x]
+                        val yLeft = anchorY[yRow + (x - 1)]
+                        val yRight = anchorY[yRow + (x + 1)]
+                        (yUp + yDown + yLeft + yRight) / 4.0
+                    } else {
+                        anchorLum.toDouble()
+                    }
+
+                    val rawHighFreq = anchorLum.toDouble() - localBlur
+                    val detailBoost = if (abs(rawHighFreq) >= 3.0) rawHighFreq * 1.40 else rawHighFreq * 0.25
+                    val lumaSharpened = (lumaMapped + detailBoost).toInt().coerceIn(0, 255)
+
+                    val uvX = (x / 2).coerceIn(0, uvW - 1)
+                    val uRaw = cleanU[uvRow + uvX].takeIf { it > 0 } ?: anchorU[uvRow + uvX]
+                    val vRaw = cleanV[uvRow + uvX].takeIf { it > 0 } ?: anchorV[uvRow + uvX]
+
+                    val uBoost = (128 + ((uRaw - 128) * 1.25)).toInt().coerceIn(0, 255)
+                    val vBoost = (128 + ((vRaw - 128) * 1.25)).toInt().coerceIn(0, 255)
+
+                    val c = lumaSharpened - 16
+                    val d = uBoost - 128
+                    val e = vBoost - 128
+                    val r = ((298 * c + 409 * e + 128) shr 8).coerceIn(0, 255)
+                    val g = ((298 * c - 100 * d - 208 * e + 128) shr 8).coerceIn(0, 255)
+                    val b = ((298 * c + 516 * d + 128) shr 8).coerceIn(0, 255)
+                    afterPixels[yRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                 }
-
-                val lumaSharpened = (lumaMapped + detailBoost).toInt().coerceIn(0, 255)
-
-                // Read Cleaned Chroma with 1.25x saturation boost
-                val uvX = (x / 2).coerceIn(0, uvW - 1)
-                val uRaw = cleanU[uvRow + uvX].takeIf { it > 0 } ?: anchorU[uvRow + uvX]
-                val vRaw = cleanV[uvRow + uvX].takeIf { it > 0 } ?: anchorV[uvRow + uvX]
-
-                // 1.25x color saturation boost around neutral 128
-                val uBoost = (128 + ((uRaw - 128) * 1.25)).toInt().coerceIn(0, 255)
-                val vBoost = (128 + ((vRaw - 128) * 1.25)).toInt().coerceIn(0, 255)
-
-                // BT.601 YUV -> RGB Transformation
-                val c = lumaSharpened - 16
-                val d = uBoost - 128
-                val e = vBoost - 128
-
-                val r = ((298 * c + 409 * e + 128) shr 8).coerceIn(0, 255)
-                val g = ((298 * c - 100 * d - 208 * e + 128) shr 8).coerceIn(0, 255)
-                val b = ((298 * c + 516 * d + 128) shr 8).coerceIn(0, 255)
-
-                afterPixels[yRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
 
         val afterBitmap = Bitmap.createBitmap(afterPixels, width, height, Bitmap.Config.ARGB_8888)
-        val rotationAngle = getEffectiveCaptureRotation()
-        val uprightAfter = rotateBitmap(afterBitmap, rotationAngle)
+        val uprightAfter = rotateBitmap(afterBitmap, getEffectiveCaptureRotation())
+        // Capture output dimensions BEFORE recycling the bitmap.
+        val outWidth = uprightAfter.width
+        val outHeight = uprightAfter.height
         val afterStream = ByteArrayOutputStream()
         uprightAfter.compress(Bitmap.CompressFormat.JPEG, 95, afterStream)
         val afterBytes = afterStream.toByteArray()
-        uprightAfter.recycle()
+        if (uprightAfter !== afterBitmap) uprightAfter.recycle()
         afterBitmap.recycle()
 
-        val latencyMs = (System.currentTimeMillis() - captureStartTime).coerceAtLeast(45)
-
+        val latencyMs = (System.currentTimeMillis() - captureStartTime).toDouble()
+        lastCaptureLatencyMs = latencyMs
         val beforeBytes = initialBeforeBytes ?: afterBytes
+        val sharpness = max(0L, bestSharpnessScore)
 
         activity.runOnUiThread {
             val response = mapOf(
                 "imageBytes" to afterBytes,
                 "beforeBytes" to beforeBytes,
-                "width" to uprightAfter.width,
-                "height" to uprightAfter.height,
+                "width" to outWidth,
+                "height" to outHeight,
                 "alpha" to alpha,
-                "latencyMs" to latencyMs.toDouble(),
-                "psnr" to (29.4 + (alpha / 300.0) * 2.8).coerceAtMost(33.2),
-                "ssim" to (0.835 + (alpha / 300.0) * 0.05).coerceAtMost(0.898),
+                "latencyMs" to latencyMs,
+                // Reference-based metrics are unavailable on live camera captures (no ground truth).
+                "psnr" to null,
+                "ssim" to null,
+                "framesIntegrated" to burstFramesReceived,
+                "meanLuma" to lastEstimatedLuma,
+                "sharpnessScore" to sharpness,
+                "zoomRatio" to currentZoomRatio.toDouble(),
+                "iso" to lastObservedIso,
+                "exposureTimeNs" to lastObservedExposureTimeNs,
                 "isRaw" to isRawSupported,
-                "sensorOrientation" to sensorOrientation
+                "sensorOrientation" to sensorOrientation,
+                "ispApplied" to applyIsp
             )
             result.success(response)
         }
     }
 
     private fun getEffectiveCaptureRotation(): Int {
-        // Aligns captured photograph orientation with portrait viewport
         return (sensorOrientation + pendingCaptureQuarterTurns * 90) % 360
     }
 
@@ -722,7 +905,7 @@ class Camera2RawController(
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 
-    private fun deliverFallbackCapture(alpha: Double, result: MethodChannel.Result) {
+    private fun deliverFallbackCapture(alpha: Double, result: MethodChannel.Result, reason: String?) {
         activity.runOnUiThread {
             val response = mapOf(
                 "imageBytes" to null,
@@ -730,19 +913,23 @@ class Camera2RawController(
                 "width" to previewWidth,
                 "height" to previewHeight,
                 "alpha" to alpha,
-                "latencyMs" to 24.8,
-                "psnr" to 28.92,
-                "ssim" to 0.814,
+                "latencyMs" to null,
+                "psnr" to null,
+                "ssim" to null,
+                "framesIntegrated" to 0,
+                "meanLuma" to lastEstimatedLuma,
+                "sharpnessScore" to null,
+                "zoomRatio" to currentZoomRatio.toDouble(),
+                "iso" to lastObservedIso,
+                "exposureTimeNs" to lastObservedExposureTimeNs,
                 "isRaw" to isRawSupported,
-                "sensorOrientation" to sensorOrientation
+                "sensorOrientation" to sensorOrientation,
+                "error" to reason
             )
             result.success(response)
         }
     }
 
-    /**
-     * Releases camera device, session, and surface textures.
-     */
     fun dispose(result: MethodChannel.Result) {
         try {
             captureSession?.close()
@@ -767,4 +954,9 @@ class Camera2RawController(
             result.error("DISPOSE_FAILED", e.message, null)
         }
     }
+}
+
+private object CameraMetadataCompat {
+    const val AF_TRIGGER_IDLE = 0
+    const val AF_TRIGGER_START = 1
 }

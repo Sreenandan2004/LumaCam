@@ -11,6 +11,23 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Fix & Feat — Mobile Recycled-Bitmap Fix, Honest Telemetry, Zoom, Tap-to-Focus, PRO Controls & Gallery Navigation (Team 21)
+
+- **What / Why:** Fixed a post-recycle bitmap bug, eliminated fabricated live PSNR/SSIM telemetry, and wired the remaining Camera2 UX controls in the Flutter/Android app:
+  1. **Recycled Bitmap Fix (`Camera2RawController.kt`):** Captured `outWidth = uprightAfter.width` / `outHeight = uprightAfter.height` before recycling `uprightAfter`, and avoided double-recycling when `rotateBitmap` returns the original instance.
+  2. **Honest Live & Capture Telemetry (`Camera2RawController.kt`, `camera2_service.dart`, `benchmark_metrics.dart`, `metrics_hud_overlay.dart`, `captured_preview_screen.dart`):** Replaced formula-based `psnr`/`ssim` estimates, `.coerceAtLeast(45)` latency clamping, and hardcoded `24.8 ms`/`28.92 dB`/`0.814` fallback values with nullable fields and real measured values (`latencyMs`, `framesIntegrated`, `meanLuma`, `sharpnessScore`, `zoomRatio`, `iso`, `exposureTimeNs`, `fps`) polled via `getTelemetry`.
+  3. **Camera2 Zoom (`SCALER_CROP_REGION`):** Wired interactive `1x` / `2x` zoom pills in `gcam_camera_screen.dart` through `setZoom` on both repeating preview and burst still requests.
+  4. **Tap-to-Focus & AE Reticle:** Added orientation-aware `MeteringRectangle` focusing (`setFocusPoint`) with 3s return to continuous AF and an animated amber focus reticle on the live viewfinder.
+  5. **PRO Mode Manual ISO & Shutter Controls:** Queried `SENSOR_INFO_SENSITIVITY_RANGE` / `SENSOR_INFO_EXPOSURE_TIME_RANGE`, added `setManualExposure`, and built a collapsible `PRO` strip with `AUTO`/`MAN` toggle, ISO slider, and logarithmic shutter speed slider. Leaving `PRO` mode restores hardware AE automatically.
+  6. **ISP Bypass & Saved Gallery Navigation:** Forwarded `applyIsp` into native `captureImage` so the ISP toggle skips tone mapping/denoising/sharpening when disabled, added `openGallery` (`Intent.ACTION_VIEW` with read permission), updated the bottom-left thumbnail to show the latest captured photo bytes, and linked `CapturedPreviewScreen` saves back to the saved MediaStore URI.
+  7. **Widget Tests (`mobile/test/widget_test.dart`):** Extended tests to verify `1x`→`2x` zoom, `PRO` manual strip toggle, `ISO 400`, and absence of fabricated `28.92 dB` PSNR.
+- **Files:** `mobile/android/app/src/main/kotlin/com/lumacam/lumacam/Camera2RawController.kt`, `mobile/android/app/src/main/kotlin/com/lumacam/lumacam/MainActivity.kt`, `mobile/lib/core/services/camera2_service.dart`, `mobile/lib/core/models/benchmark_metrics.dart`, `mobile/lib/presentation/widgets/metrics_hud_overlay.dart`, `mobile/lib/presentation/screens/captured_preview_screen.dart`, `mobile/lib/presentation/screens/gcam_camera_screen.dart`, `mobile/test/widget_test.dart`, `Progress.md`, `CHANGELOG.md`.
+- **Verification:**
+  - `cd mobile; flutter analyze` → **No issues found! (3.3s)**
+  - `cd mobile; flutter test` → **2/2 passed**
+  - `cd mobile; flutter build apk --debug` → **Built `build\app\outputs\flutter-apk\app-debug.apk` (87.7s)**
+- **Impact / Follow-ups:** Live device testing on Pixel 7 needed to tune AF reticle coordinates across orientations and confirm `PRO` shutter/ISO behavior; remaining mobile items are on-device ONNX Runtime/`RAW_SENSOR` neural inference, custom launcher icon, and release APK signing.
+
 ### Feat — LiteRT (`.tflite`) Converter, Pixel 7 Multi-Delegate ADB Profiler & ONNX Comparison Runner (Team 21)
 
 - **What / Why:** Completed the software tooling and desktop baseline for Step 2 (Edge Runtime & On-Device Pixel 7 Profiling). Currently `quantize_int8.py` only emits QDQ INT8 `.onnx` and `benchmark_pixel7.ps1` only staged the model without executing any benchmark binary or collecting device telemetry:

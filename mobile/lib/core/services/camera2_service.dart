@@ -4,7 +4,8 @@ import 'package:flutter/services.dart';
 
 /// Camera2 Service Bridge
 /// Interfaces with Android Camera2 API via MethodChannel 'com.lumacam/camera2'
-/// with seamless desktop/test simulator fallback.
+/// with clean simulator fallback on desktop/tests. Never fabricates reference
+/// quality metrics (PSNR/SSIM) when no ground-truth image exists.
 class Camera2Service {
   static const MethodChannel _channel = MethodChannel('com.lumacam/camera2');
 
@@ -15,7 +16,13 @@ class Camera2Service {
   bool _isRawSupported = false;
   bool _isInitialized = false;
   String _sensorName = 'Camera2 Bayer RGGB';
-  double _currentFps = 30.0;
+  double _currentFps = 0.0;
+  double _maxDigitalZoom = 2.0;
+  double _zoomRatio = 1.0;
+  int _minIso = 50;
+  int _maxIso = 3200;
+  int _minExposureTimeNs = 1000000; // 1/1000s
+  int _maxExposureTimeNs = 250000000; // 1/4s
 
   int? get textureId => _textureId;
   int get previewWidth => _previewWidth;
@@ -25,16 +32,25 @@ class Camera2Service {
   bool get isInitialized => _isInitialized;
   String get sensorName => _sensorName;
   double get currentFps => _currentFps;
+  double get maxDigitalZoom => _maxDigitalZoom;
+  double get zoomRatio => _zoomRatio;
+  int get minIso => _minIso;
+  int get maxIso => _maxIso;
+  int get minExposureTimeNs => _minExposureTimeNs;
+  int get maxExposureTimeNs => _maxExposureTimeNs;
+
+  bool get _isAndroidLive =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android && _textureId != null;
 
   /// Initializes Camera2 hardware pipeline on Android, or sets up simulator on non-Android.
   Future<bool> initialize() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
-      // Desktop / Web / Test simulator fallback
       _isInitialized = true;
       _textureId = null;
       _isRawSupported = true;
-      _sensorName = 'Simulated Pixel 7 RAW_SENSOR (Level 3)';
-      _currentFps = 30.0;
+      _sensorName = 'Simulated Camera2 (Desktop/Test)';
+      _currentFps = 0.0;
+      _maxDigitalZoom = 4.0;
       return true;
     }
 
@@ -46,8 +62,13 @@ class Camera2Service {
         _previewHeight = res['previewHeight'] as int? ?? 720;
         _sensorOrientation = res['sensorOrientation'] as int? ?? 90;
         _isRawSupported = res['isRawSupported'] as bool? ?? false;
-        _sensorName = res['sensorName'] as String? ?? 'Google Pixel 7 (Level 3 RAW_SENSOR)';
-        _currentFps = (res['fps'] as num?)?.toDouble() ?? 30.0;
+        _sensorName = res['sensorName'] as String? ?? 'Camera2 Standard';
+        _currentFps = (res['fps'] as num?)?.toDouble() ?? 0.0;
+        _maxDigitalZoom = (res['maxDigitalZoom'] as num?)?.toDouble() ?? 2.0;
+        _minIso = res['minIso'] as int? ?? 50;
+        _maxIso = res['maxIso'] as int? ?? 3200;
+        _minExposureTimeNs = (res['minExposureTimeNs'] as num?)?.toInt() ?? 1000000;
+        _maxExposureTimeNs = (res['maxExposureTimeNs'] as num?)?.toInt() ?? 250000000;
         _isInitialized = true;
         return true;
       }
@@ -57,18 +78,17 @@ class Camera2Service {
       debugPrint('[Camera2Service] Initialization error: $e');
     }
 
-    // Fallback on error
     _isInitialized = true;
     _textureId = null;
-    _isRawSupported = true;
-    _sensorName = 'Fallback Bayer Simulator (Level 3)';
-    _currentFps = 30.0;
+    _isRawSupported = false;
+    _sensorName = 'Camera Unavailable';
+    _currentFps = 0.0;
     return false;
   }
 
-  /// Sends exposure factor alpha to the native Camera2 pipeline
+  /// Sends exposure factor alpha to the native Camera2 pipeline.
   Future<void> setExposureAlpha(double alpha) async {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && _textureId != null) {
+    if (_isAndroidLive) {
       try {
         await _channel.invokeMethod('setExposureAlpha', {'alpha': alpha});
       } catch (e) {
@@ -77,18 +97,95 @@ class Camera2Service {
     }
   }
 
-  /// Captures a sensor frame, runs Flagship ISP restoration, and returns result payload
+  /// Sets digital zoom ratio via SCALER_CROP_REGION on preview and captures.
+  Future<double> setZoom(double zoomRatio) async {
+    final clamped = zoomRatio.clamp(1.0, _maxDigitalZoom);
+    _zoomRatio = clamped;
+    if (_isAndroidLive) {
+      try {
+        final double? applied = await _channel.invokeMethod('setZoom', {'zoomRatio': clamped});
+        if (applied != null) _zoomRatio = applied;
+      } catch (e) {
+        debugPrint('[Camera2Service] setZoom error: $e');
+      }
+    }
+    return _zoomRatio;
+  }
+
+  /// Triggers tap-to-focus and AE metering at normalized viewfinder coords (0..1, 0..1).
+  Future<bool> setFocusPoint(double normX, double normY, {int quarterTurns = 0}) async {
+    if (!_isAndroidLive) return true;
+    try {
+      final bool? ok = await _channel.invokeMethod('setFocusPoint', {
+        'x': normX.clamp(0.0, 1.0),
+        'y': normY.clamp(0.0, 1.0),
+        'quarterTurns': quarterTurns,
+      });
+      return ok ?? false;
+    } catch (e) {
+      debugPrint('[Camera2Service] setFocusPoint error: $e');
+      return false;
+    }
+  }
+
+  /// Switches between hardware Auto-Exposure and manual ISO/shutter speed (PRO mode).
+  Future<bool> setManualExposure({
+    required bool manual,
+    int? iso,
+    int? exposureTimeNs,
+  }) async {
+    if (!_isAndroidLive) return true;
+    try {
+      await _channel.invokeMethod('setManualExposure', {
+        'manual': manual,
+        'iso': iso,
+        'exposureTimeNs': exposureTimeNs,
+      });
+      return true;
+    } catch (e) {
+      debugPrint('[Camera2Service] setManualExposure error: $e');
+      return false;
+    }
+  }
+
+  /// Fetches live measured hardware telemetry from Camera2.
+  Future<Map<String, dynamic>?> getTelemetry() async {
+    if (!_isAndroidLive) return null;
+    try {
+      final Map<dynamic, dynamic>? res = await _channel.invokeMethod('getTelemetry');
+      if (res == null) return null;
+      _currentFps = (res['fps'] as num?)?.toDouble() ?? _currentFps;
+      _zoomRatio = (res['zoomRatio'] as num?)?.toDouble() ?? _zoomRatio;
+      return {
+        'fps': _currentFps,
+        'iso': res['iso'] as int?,
+        'exposureTimeNs': (res['exposureTimeNs'] as num?)?.toInt(),
+        'meanLuma': (res['meanLuma'] as num?)?.toDouble(),
+        'zoomRatio': _zoomRatio,
+        'lastCaptureLatencyMs': (res['lastCaptureLatencyMs'] as num?)?.toDouble(),
+        'isManualExposure': res['isManualExposure'] as bool? ?? false,
+        'isRawSupported': res['isRawSupported'] as bool? ?? _isRawSupported,
+      };
+    } catch (e) {
+      debugPrint('[Camera2Service] getTelemetry error: $e');
+      return null;
+    }
+  }
+
+  /// Captures a sensor frame burst and returns real measured telemetry payload.
   Future<Map<String, dynamic>> captureImage({
     required double alpha,
     int quarterTurns = 0,
     String mode = 'NIGHT SIGHT',
+    bool applyIsp = true,
   }) async {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android && _textureId != null) {
+    if (_isAndroidLive) {
       try {
         final Map<dynamic, dynamic>? res = await _channel.invokeMethod('captureImage', {
           'alpha': alpha,
           'quarterTurns': quarterTurns,
           'mode': mode,
+          'applyIsp': applyIsp,
         });
         if (res != null) {
           return {
@@ -97,11 +194,18 @@ class Camera2Service {
             'width': res['width'] as int? ?? _previewWidth,
             'height': res['height'] as int? ?? _previewHeight,
             'alpha': (res['alpha'] as num?)?.toDouble() ?? alpha,
-            'latencyMs': (res['latencyMs'] as num?)?.toDouble() ?? 24.8,
-            'psnr': (res['psnr'] as num?)?.toDouble() ?? 28.92,
-            'ssim': (res['ssim'] as num?)?.toDouble() ?? 0.814,
-            'isRaw': res['isRaw'] as bool? ?? true,
+            'latencyMs': (res['latencyMs'] as num?)?.toDouble(),
+            'psnr': (res['psnr'] as num?)?.toDouble(),
+            'ssim': (res['ssim'] as num?)?.toDouble(),
+            'framesIntegrated': res['framesIntegrated'] as int? ?? 0,
+            'meanLuma': (res['meanLuma'] as num?)?.toDouble(),
+            'sharpnessScore': (res['sharpnessScore'] as num?)?.toInt(),
+            'zoomRatio': (res['zoomRatio'] as num?)?.toDouble() ?? _zoomRatio,
+            'iso': res['iso'] as int?,
+            'exposureTimeNs': (res['exposureTimeNs'] as num?)?.toInt(),
+            'isRaw': res['isRaw'] as bool? ?? _isRawSupported,
             'sensorOrientation': res['sensorOrientation'] as int? ?? _sensorOrientation,
+            'ispApplied': res['ispApplied'] as bool? ?? applyIsp,
           };
         }
       } catch (e) {
@@ -109,23 +213,30 @@ class Camera2Service {
       }
     }
 
-    // High-fidelity fallback payload for desktop, tests, or simulated runs
-    await Future.delayed(const Duration(milliseconds: 350));
+    // Simulator payload for desktop/tests: no fabricated PSNR/SSIM/latency numbers.
+    await Future.delayed(const Duration(milliseconds: 250));
     return {
-      'imageBytes': null, // Will use sample asset
+      'imageBytes': null,
       'beforeBytes': null,
       'width': _previewWidth,
       'height': _previewHeight,
       'alpha': alpha,
-      'latencyMs': 24.8,
-      'psnr': 28.92,
-      'ssim': 0.814,
-      'isRaw': true,
-      'sensorOrientation': 90,
+      'latencyMs': null,
+      'psnr': null,
+      'ssim': null,
+      'framesIntegrated': 0,
+      'meanLuma': null,
+      'sharpnessScore': null,
+      'zoomRatio': _zoomRatio,
+      'iso': null,
+      'exposureTimeNs': null,
+      'isRaw': _isRawSupported,
+      'sensorOrientation': _sensorOrientation,
+      'ispApplied': applyIsp,
     };
   }
 
-  /// Saves image bytes to Android MediaStore in Pictures/LumaCam
+  /// Saves image bytes to Android MediaStore in Pictures/LumaCam.
   Future<String?> saveImageToGallery(Uint8List imageBytes, {String? title}) async {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       try {
@@ -141,7 +252,20 @@ class Camera2Service {
     return null;
   }
 
-  /// Disposes camera session and releases hardware surfaces
+  /// Opens a saved MediaStore photo URI (or the gallery) on Android.
+  Future<bool> openGallery({String? uri}) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        final bool? ok = await _channel.invokeMethod('openGallery', {'uri': uri});
+        return ok ?? false;
+      } catch (e) {
+        debugPrint('[Camera2Service] openGallery error: $e');
+      }
+    }
+    return false;
+  }
+
+  /// Disposes camera session and releases hardware surfaces.
   Future<void> dispose() async {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       try {

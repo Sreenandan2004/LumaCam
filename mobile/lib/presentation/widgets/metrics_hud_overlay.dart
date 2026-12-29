@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants/gcam_colors.dart';
 import '../../core/models/benchmark_metrics.dart';
 
-/// Real-time Glassmorphism HUD Overlay showing Hardware Metrics and ISP Stages.
+/// Real-time Glassmorphism HUD Overlay displaying measured Camera2 hardware telemetry.
 class MetricsHudOverlay extends StatelessWidget {
   final BenchmarkMetrics metrics;
 
@@ -13,6 +13,11 @@ class MetricsHudOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final latencyText =
+        metrics.latencyMs != null ? '${metrics.latencyMs!.toStringAsFixed(0)} ms' : '--';
+    final fpsText = metrics.fps > 0 ? metrics.fps.toStringAsFixed(0) : '--';
+    final isoText = metrics.iso != null ? '${metrics.iso}' : 'AUTO';
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16),
       padding: const EdgeInsets.all(12),
@@ -31,7 +36,6 @@ class MetricsHudOverlay extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Header with Device & NPU status
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -40,8 +44,8 @@ class MetricsHudOverlay extends StatelessWidget {
                   Container(
                     width: 8,
                     height: 8,
-                    decoration: const BoxDecoration(
-                      color: GCamColors.accentGreen,
+                    decoration: BoxDecoration(
+                      color: metrics.isLiveHardware ? GCamColors.accentGreen : GCamColors.accentAmber,
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -57,7 +61,7 @@ class MetricsHudOverlay extends StatelessWidget {
                 ],
               ),
               Text(
-                '${metrics.modelSizeMb} MB (${metrics.modelPrecision})',
+                metrics.pipelineLabel,
                 style: const TextStyle(
                   color: GCamColors.accentBlue,
                   fontSize: 10,
@@ -69,20 +73,17 @@ class MetricsHudOverlay extends StatelessWidget {
           const SizedBox(height: 8),
           const Divider(height: 1, color: Colors.white12),
           const SizedBox(height: 8),
-
-          // Metric Grid
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _buildStat('LATENCY', '${metrics.latencyMs.toStringAsFixed(1)} ms', GCamColors.accentAmber),
-              _buildStat('FPS', metrics.fps.toStringAsFixed(0), GCamColors.accentGreen),
-              _buildStat('GAIN (α)', '${metrics.exposureAlpha.round()}x', GCamColors.accentAmber),
-              _buildStat('SNR GAIN', '+${metrics.psnrGainDb.toStringAsFixed(2)} dB', GCamColors.accentBlue),
+              _buildStat('LATENCY', latencyText, GCamColors.accentAmber),
+              _buildStat('FPS', fpsText, GCamColors.accentGreen),
+              _buildStat('ISO', isoText, GCamColors.accentBlue),
+              _buildStat('SHUTTER', metrics.formattedShutter, GCamColors.accentAmber),
+              _buildStat('ZOOM', '${metrics.zoomRatio.toStringAsFixed(1)}x', GCamColors.textPrimary),
             ],
           ),
-
           const SizedBox(height: 8),
-          // ISP Pipeline Stage Tracker
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
@@ -95,7 +96,7 @@ class MetricsHudOverlay extends StatelessWidget {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'GCam ISP: ${metrics.ispStage}',
+                    'ISP: ${metrics.ispStage}',
                     style: const TextStyle(
                       color: GCamColors.textSecondary,
                       fontSize: 10,
@@ -108,23 +109,32 @@ class MetricsHudOverlay extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          // Night Sight Bypass Security Badge
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: GCamColors.accentGreen.withValues(alpha: 0.12),
+              color: (metrics.isLiveHardware ? GCamColors.accentGreen : GCamColors.accentAmber)
+                  .withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: GCamColors.accentGreen.withValues(alpha: 0.4)),
+              border: Border.all(
+                color: (metrics.isLiveHardware ? GCamColors.accentGreen : GCamColors.accentAmber)
+                    .withValues(alpha: 0.4),
+              ),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              children: const [
-                Icon(Icons.shield_rounded, color: GCamColors.accentGreen, size: 12),
-                SizedBox(width: 6),
+              children: [
+                Icon(
+                  metrics.isLiveHardware ? Icons.sensors_rounded : Icons.science_rounded,
+                  color: metrics.isLiveHardware ? GCamColors.accentGreen : GCamColors.accentAmber,
+                  size: 12,
+                ),
+                const SizedBox(width: 6),
                 Text(
-                  'PIXEL NIGHT SIGHT: BYPASSED • LUMACAM RAW GAN',
+                  metrics.isLiveHardware
+                      ? 'LIVE CAMERA2 • MEASURED TELEMETRY'
+                      : 'DEMO SIMULATOR • NO HARDWARE ATTACHED',
                   style: TextStyle(
-                    color: GCamColors.accentGreen,
+                    color: metrics.isLiveHardware ? GCamColors.accentGreen : GCamColors.accentAmber,
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.5,
@@ -155,7 +165,7 @@ class MetricsHudOverlay extends StatelessWidget {
           value,
           style: TextStyle(
             color: color,
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: FontWeight.w800,
           ),
         ),
