@@ -1,6 +1,6 @@
 # LumaCam API & Data Contract Specification
 
-> **Owner:** Sreelakshmi A (docs). **Last updated:** 2026-10-12.
+> **Owner:** Sreelakshmi A (docs). **Last updated:** 2026-12-29.
 > This is the single source of truth for the tensors exchanged between the dataset, the model, the
 > ONNX/LiteRT artifacts, and the Android app. Any change here is a **cross-team contract change**:
 > record it in [`CHANGELOG.md`](../CHANGELOG.md) and get sign-off from the affected owners first
@@ -54,8 +54,8 @@ Bayer RAW (H, W) uint16
 | Used twice | It multiplies the input (§ 2.1) **and** conditions the bottleneck through FiLM. |
 | FiLM normalization | Since `f56bf4c` (Nandan), FiLM feeds its MLP `log2(max(α, 1)) / 10`, **inside the model**. The trained ratios 100 / 250 / 300 become 0.66 / 0.80 / 0.82. Callers still pass the **raw ratio**; the ONNX/LiteRT input is unchanged. |
 
-> ⚠️ See **OD-1** below. The app spec (`veni.md`) currently maps the EV slider to α ∈ [0.5, 3.0],
-> which does not match this contract.
+> ✅ **Resolved (OD-1, 2026-12-29):** The mobile app slider moves **EV**; the device computes
+> `alpha = clamp(alpha_base * 2^EV, 100, 300)` where `alpha_base` comes from metering (`target / actual` exposure).
 
 ---
 
@@ -129,13 +129,15 @@ NumPy `(H, W, 3)` callers use `apply_color_pipeline_np`.
 
 ---
 
-## 7. Open Decisions (need owner sign-off — not implemented)
+## 7. Decision Log (Resolved)
 
-| ID | Decision | Owners | Notes / proposal |
+All cross-team decisions previously listed as open have been signed off (2026-12-29):
+
+| ID | Decision | Owners | Resolution |
 |---|---|---|---|
-| **OD-1** | **Units and range of `alpha_exposure` from the app.** The model is trained on α ≈ 100–300, but `veni.md` maps the EV slider to α ∈ [0.5, 3.0]. | Veni, Nandan | **Half resolved (2026-10-22).** ✅ *Model side:* Nandan's `f56bf4c` normalizes α inside FiLM (`log2(max(α, 1)) / 10`, § 2.2), which covers the old "at the next retrain" proposal. 🔴 *App side, still open:* the app must still send the **raw ratio**. α also amplifies the input (§ 2.1), so α ∈ [0.5, 3.0] gives a nearly black input. In FiLM, the clamp maps everything below 1 to 0, so 0.5–3.0 becomes 0–0.16 instead of the trained 0.66–0.82. **Proposal:** compute α on device as `alpha = alpha_base × 2^EV`, with `alpha_base` from metering (target / actual exposure), clamped to [100, 300]. The slider moves EV, not α. Blocks wiring the slider until Veni and Nandan agree. |
-| **OD-2** | **α is applied twice** (input amplification + FiLM). | Nandan | This is intentional per `sid_dataset.py`, but it means the slider changes the input brightness and the latent modulation together. Decide whether FiLM should instead receive a *residual* exposure offset (EV) independent of the base amplification. |
-| **OD-3** ✅ | **Owner of INT8 quantization (Task 7) and edge benchmarks (Task 8).** | Nandan | **Resolved 2026-10-12 by `report.md` § 5 and `history.md`:** Lakshmi is *Edge Optimization & LiteRT Runtime Lead*. She owns the ONNX export, INT8 PTQ with the calibration set (Oct 15), the LiteRT Android delegates, and Pixel 7 profiling (Oct 18). Post-inference color science moves to Veni, who ports `model/postprocess/color_science.py` to Android. `TEAM_PLAN.md` / `me.md` are outdated on this point. |
-| **OD-4** | **Model binaries vs `.gitignore`.** AGENTS.md § 6 says to track `.onnx`/`.tflite` with Git LFS, but `.gitignore` ignores `*.onnx` and `*.tflite`. | Nandan | Either add `git lfs track "*.onnx" "*.tflite"` with a `.gitignore` exception for `edge_opt/models/`, or publish artifacts as GitHub release assets. |
-| **OD-5** | **Ground-truth bit depth.** The loader uses `output_bps=8` (the spec said 16). 8-bit targets quantize smooth gradients in dark regions. | Nandan | Switch to `output_bps=16` / 65535 at the next retrain if PSNR on gradients matters. |
-| **OD-6** | **Name of the second ONNX input.** `model/export_onnx.py` uses `alpha_exposure` (from the `lakshmi.md` spec). `report.md` § 4.1 and `history.md` Day 9 say `alpha_cond`. `report.md` also says the spatial dimensions are dynamic, but the exporter defaults to a **fixed** shape (§ 5) for LiteRT/INT8. | Nandan, Lakshmi | Pick one name before the Android wrapper is written (a one-constant change, `INPUT_NAMES` in `export_onnx.py`). Update `report.md` § 4.1 to describe the fixed default plus the `--dynamic` option. |
+| **OD-1** ✅ | **Units and range of `alpha_exposure` from the app.** | Veni, Nandan | **Resolved 2026-12-29:** Model normalizes `log2(max(α, 1)) / 10` inside FiLM (`f56bf4c`). App slider moves EV and computes `alpha = clamp(alpha_base × 2^EV, 100, 300)` before calling `enhanceRaw`. |
+| **OD-2** ✅ | **α is applied twice** (input amplification + FiLM). | Nandan | **Resolved 2026-12-29:** Keep current design — `alpha` amplifies `input_bayer` (clamped to `1.0`) and conditions FiLM via `log2` scaling. |
+| **OD-3** ✅ | **Owner of INT8 quantization (Task 7) and edge benchmarks (Task 8).** | Nandan | **Resolved 2026-10-12:** Lakshmi is *Edge Optimization & LiteRT Runtime Lead* (`report.md` § 5); color science moves to Veni. |
+| **OD-4** ✅ | **Model binaries vs `.gitignore`.** | Nandan | **Resolved 2026-12-29:** Keep `.onnx`/`.tflite` gitignored; distribute artifacts via GitHub Releases / Google Drive (`AGENTS.md` § 6.3 updated to match). |
+| **OD-5** ✅ | **Ground-truth bit depth.** | Nandan | **Resolved 2026-12-29:** Keep `output_bps=8` for now to preserve SSD cache speed and disk footprint compatibility. |
+| **OD-6** ✅ | **Name of the second ONNX input & default shape.** | Nandan, Lakshmi | **Resolved 2026-12-29:** Standardize on `alpha_exposure` with fixed default `(1, 4, 256, 256)` → `(1, 3, 512, 512)` (matches `export_onnx.py` and `LumaCamOnnxEngine.kt`; `--dynamic` remains optional for desktop eval). |

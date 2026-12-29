@@ -11,6 +11,29 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Docs — Base Paper Notes, Phase 1 Deliverables Inventory & Refreshed `me.md` (Team 21)
+
+- **What / Why:** Closed the missing documentation items referenced in `Progress.md` and replaced the stale October sprint checklist in `me.md` with the current `dev` status:
+  1. **`docs/base_paper_notes.md` (new):** Consolidated architecture notes across Chen et al. (2018), Thesia & Suthar (2026), Oktay et al. (2018), FiLM, PatchGAN, MS-SSIM, and `PixelShuffle`, explicitly distinguishing published literature targets from measured LumaCam results.
+  2. **`docs/phase1_deliverables.md` (new):** Full Phase 1 deliverable checklist, verified measurements vs targets table (noting where `Report/contents.md` still holds pre-training target numbers), and Phase 2 handoff items.
+  3. **`me.md`:** Marked Tasks 1–8 and the mobile/ORT milestones complete on `dev` (`4ab8d18`) and listed only real remaining action items.
+  4. **`AGENTS.md` § 5 & `Progress.md`:** Registered the two new docs and updated Phase 2 item 4 status.
+- **Files:** `docs/base_paper_notes.md` (new), `docs/phase1_deliverables.md` (new), `me.md`, `AGENTS.md`, `Progress.md`, `CHANGELOG.md`.
+- **Verification:** Documentation only; cross-checked against `git log` (`4ab8d18`), `pytest tests/unit -v` (71 passed), `results/onnx_desktop_benchmark.json`, `results/benchmark_report.md`, and `flutter analyze`/`flutter test`/`flutter build apk --debug`.
+- **Impact / Follow-ups:** Open Decisions `OD-1`, `OD-2`, `OD-4`, `OD-5`, and `OD-6` signed off and resolved in the entry below (2026-12-29).
+
+### Docs — All Open Decisions (`OD-1`–`OD-6`) Signed Off & Resolved (Team 21)
+
+- **What / Why:** Recorded owner sign-off (2026-12-29) for all remaining cross-team contract decisions in `docs/api_specifications.md` § 7:
+  - **OD-1:** App slider moves EV; device computes `alpha = clamp(alpha_base * 2^EV, 100, 300)` from metering.
+  - **OD-2:** Keep current design (`alpha` amplifies `input_bayer` and conditions FiLM via `log2` scaling).
+  - **OD-4:** Keep `*.onnx` / `*.tflite` gitignored; publish artifacts via GitHub Releases / Google Drive (`AGENTS.md` § 6.3 updated to match).
+  - **OD-5:** Keep `output_bps=8` for now to preserve SSD cache speed/disk compatibility.
+  - **OD-6:** Standardize on `alpha_exposure` with fixed default `(1, 4, 256, 256)` → `(1, 3, 512, 512)`.
+- **Files:** `docs/api_specifications.md`, `AGENTS.md`, `Progress.md`, `docs/phase1_deliverables.md`, `me.md`, `CHANGELOG.md`.
+- **Verification:** Documentation only; aligns contract docs with `model/export_onnx.py` and `LumaCamOnnxEngine.kt`.
+- **Impact / Follow-ups:** Unblocks wiring the mobile EV slider directly to `LumaCamOnnxEngine.enhanceRaw()` once live `RAW_SENSOR` capture is enabled.
+
 ### Feat — ONNX Runtime Android Integration, Bayer RAW Packer & Dynamic Camera2 Calibration Metadata (Team 21)
 
 - **What / Why:** Integrated on-device ONNX Runtime Android and contract-compliant `RAW_SENSOR` Bayer packing ahead of live neural inference on Pixel 7:
@@ -547,12 +570,12 @@ Five stacked branches, each based on the previous one. Merge them into `dev` **i
 
 | ID | Question | Owners | Status |
 |---|---|---|---|
-| OD-1 | α units/range from the app vs trained range 100–300 | Nandan, Veni | Half resolved: model normalizes α (`f56bf4c`); app range still open, blocks slider→α wiring |
-| OD-2 | α applied to both the input and FiLM | Nandan | Open |
+| OD-1 | α units/range from the app vs trained range 100–300 | Nandan, Veni | ✅ Resolved (2026-12-29): EV slider computes `clamp(alpha_base * 2^EV, 100, 300)` |
+| OD-2 | α applied to both the input and FiLM | Nandan | ✅ Resolved (2026-12-29): Keep current dual-use design with `log2` FiLM scaling |
 | OD-3 | Owner of INT8 (Task 7) and edge benchmarks (Task 8) | Nandan | ✅ Resolved: Lakshmi (`report.md` § 5) |
-| OD-4 | Git LFS for `.onnx`/`.tflite` vs `.gitignore` | Nandan | Open |
-| OD-5 | 8-bit vs 16-bit ground truth | Nandan | Open (next retrain) |
-| OD-6 | ONNX input name `alpha_exposure` vs `alpha_cond`; fixed vs dynamic shapes in `report.md` | Nandan, Lakshmi | Open |
+| OD-4 | Git LFS for `.onnx`/`.tflite` vs `.gitignore` | Nandan | ✅ Resolved (2026-12-29): Keep gitignored; publish via GitHub Releases / Drive |
+| OD-5 | 8-bit vs 16-bit ground truth | Nandan | ✅ Resolved (2026-12-29): Keep `output_bps=8` |
+| OD-6 | ONNX input name `alpha_exposure` vs `alpha_cond`; fixed vs dynamic shapes | Nandan, Lakshmi | ✅ Resolved (2026-12-29): Standardize on `alpha_exposure` + fixed 256×256 default |
 
 ### Docs — OD-3 resolved, OD-6 added after rebasing onto `report.md` (branch 5, Lakshmi)
 

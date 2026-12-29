@@ -156,6 +156,8 @@ LumaCam/
 ├── .gitignore                              # Comprehensive git ignore (Python, Flutter, Android, Models)
 ├── docs/                                   # Cross-team contracts and hardware profiling guides
 │   ├── api_specifications.md
+│   ├── base_paper_notes.md
+│   ├── phase1_deliverables.md
 │   └── pixel7_benchmarking.md
 ├── model/                                  # Workstream 1: PyTorch Model Training & Evaluation
 │   ├── configs/                            # YAML training hyperparameters & paths
@@ -213,9 +215,9 @@ LumaCam/
      the next branch onto `dev` before merging it.
    - Record the sequence and its merge order in the `CHANGELOG.md` entry of the first branch.
 
-3. **Git LFS Policy**:
-   - Never commit raw datasets (`.ARW`, `.dng`, `.png`) or large model checkpoints (`.pth > 50MB`) to standard git.
-   - Use `.gitignore` for data folders and track `.tflite` / `.onnx` models via Git LFS.
+3. **Binary & Artifact Policy (OD-4 resolved 2026-12-29)**:
+   - Never commit raw datasets (`.ARW`, `.dng`, `.png`), large model checkpoints (`.pth`/`.pt`), or exported `.onnx`/`.tflite` binaries to git.
+   - Keep `*.onnx` and `*.tflite` in `.gitignore` and distribute trained artifacts via GitHub Releases or Google Drive.
 
 ---
 
