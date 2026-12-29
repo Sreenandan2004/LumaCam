@@ -25,6 +25,11 @@ android {
         versionName = flutter.versionName
     }
 
+    androidResources {
+        // Keep model binaries uncompressed so ONNX Runtime / LiteRT can memory-map them.
+        noCompress += listOf("onnx", "tflite")
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -32,6 +37,11 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    // ONNX Runtime Android for on-device QDQ INT8 execution (CPU/XNNPACK + NNAPI).
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 }
 
 kotlin {

@@ -73,3 +73,20 @@ powershell -ExecutionPolicy Bypass -File edge_opt/benchmark_pixel7.ps1 -Runtime 
 ```
 
 > If no native binary is staged yet, the script still pushes the model to `/data/local/tmp/lumacam/` and exits with code `2` and setup instructions — it never fabricates latency numbers.
+
+---
+
+## 4. Staging the INT8 ONNX Model for the Flutter Android App
+
+`LumaCamOnnxEngine.kt` loads `lumacam_generator_int8.onnx` from app internal storage first, falling back to APK assets (`mobile/android/app/src/main/assets/models/`). Both keep `*.onnx` out of git (per `.gitignore`).
+
+```powershell
+# Option 1: Push directly into app filesDir (no APK rebuild needed)
+adb shell "run-as com.lumacam.lumacam mkdir -p files/models"
+adb push edge_opt/models/lumacam_generator_int8.onnx /data/local/tmp/lumacam_generator_int8.onnx
+adb shell "run-as com.lumacam.lumacam cp /data/local/tmp/lumacam_generator_int8.onnx files/models/lumacam_generator_int8.onnx"
+
+# Option 2: Bundle locally before `flutter build apk` (still gitignored)
+New-Item -ItemType Directory -Force mobile/android/app/src/main/assets/models | Out-Null
+Copy-Item edge_opt/models/lumacam_generator_int8.onnx mobile/android/app/src/main/assets/models/
+```

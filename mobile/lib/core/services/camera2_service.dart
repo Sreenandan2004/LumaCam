@@ -23,6 +23,10 @@ class Camera2Service {
   int _maxIso = 3200;
   int _minExposureTimeNs = 1000000; // 1/1000s
   int _maxExposureTimeNs = 250000000; // 1/4s
+  String? _bayerPattern;
+  double? _rawWhiteLevel;
+  bool _onnxLoaded = false;
+  String _onnxProvider = 'NONE';
 
   int? get textureId => _textureId;
   int get previewWidth => _previewWidth;
@@ -38,6 +42,10 @@ class Camera2Service {
   int get maxIso => _maxIso;
   int get minExposureTimeNs => _minExposureTimeNs;
   int get maxExposureTimeNs => _maxExposureTimeNs;
+  String? get bayerPattern => _bayerPattern;
+  double? get rawWhiteLevel => _rawWhiteLevel;
+  bool get onnxLoaded => _onnxLoaded;
+  String get onnxProvider => _onnxProvider;
 
   bool get _isAndroidLive =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android && _textureId != null;
@@ -69,6 +77,10 @@ class Camera2Service {
         _maxIso = res['maxIso'] as int? ?? 3200;
         _minExposureTimeNs = (res['minExposureTimeNs'] as num?)?.toInt() ?? 1000000;
         _maxExposureTimeNs = (res['maxExposureTimeNs'] as num?)?.toInt() ?? 250000000;
+        _bayerPattern = res['bayerPattern'] as String?;
+        _rawWhiteLevel = (res['rawWhiteLevel'] as num?)?.toDouble();
+        _onnxLoaded = res['onnxLoaded'] as bool? ?? false;
+        _onnxProvider = res['onnxProvider'] as String? ?? 'NONE';
         _isInitialized = true;
         return true;
       }
@@ -156,6 +168,10 @@ class Camera2Service {
       if (res == null) return null;
       _currentFps = (res['fps'] as num?)?.toDouble() ?? _currentFps;
       _zoomRatio = (res['zoomRatio'] as num?)?.toDouble() ?? _zoomRatio;
+      _bayerPattern = res['bayerPattern'] as String? ?? _bayerPattern;
+      _rawWhiteLevel = (res['rawWhiteLevel'] as num?)?.toDouble() ?? _rawWhiteLevel;
+      _onnxLoaded = res['onnxLoaded'] as bool? ?? _onnxLoaded;
+      _onnxProvider = res['onnxProvider'] as String? ?? _onnxProvider;
       return {
         'fps': _currentFps,
         'iso': res['iso'] as int?,
@@ -165,9 +181,48 @@ class Camera2Service {
         'lastCaptureLatencyMs': (res['lastCaptureLatencyMs'] as num?)?.toDouble(),
         'isManualExposure': res['isManualExposure'] as bool? ?? false,
         'isRawSupported': res['isRawSupported'] as bool? ?? _isRawSupported,
+        'bayerPattern': _bayerPattern,
+        'rawWhiteLevel': _rawWhiteLevel,
+        'onnxLoaded': _onnxLoaded,
+        'onnxProvider': _onnxProvider,
       };
     } catch (e) {
       debugPrint('[Camera2Service] getTelemetry error: $e');
+      return null;
+    }
+  }
+
+  /// Queries on-device ONNX Runtime load state and Camera2 RAW_SENSOR calibration metadata.
+  Future<Map<String, dynamic>?> getOnnxStatus() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final Map<dynamic, dynamic>? res = await _channel.invokeMethod('getOnnxStatus');
+      if (res == null) return null;
+      _onnxLoaded = res['loaded'] as bool? ?? false;
+      _onnxProvider = res['provider'] as String? ?? 'NONE';
+      _bayerPattern = res['bayerPattern'] as String? ?? _bayerPattern;
+      _rawWhiteLevel = (res['rawWhiteLevel'] as num?)?.toDouble() ?? _rawWhiteLevel;
+      return Map<String, dynamic>.from(res);
+    } catch (e) {
+      debugPrint('[Camera2Service] getOnnxStatus error: $e');
+      return null;
+    }
+  }
+
+  /// Retries loading the staged ONNX generator model on Android.
+  Future<Map<String, dynamic>?> loadOnnxModel({bool preferNnapi = true}) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    try {
+      final Map<dynamic, dynamic>? res = await _channel.invokeMethod(
+        'loadOnnxModel',
+        {'preferNnapi': preferNnapi},
+      );
+      if (res == null) return null;
+      _onnxLoaded = res['loaded'] as bool? ?? false;
+      _onnxProvider = res['provider'] as String? ?? 'NONE';
+      return Map<String, dynamic>.from(res);
+    } catch (e) {
+      debugPrint('[Camera2Service] loadOnnxModel error: $e');
       return null;
     }
   }

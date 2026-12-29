@@ -11,6 +11,21 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Feat — ONNX Runtime Android Integration, Bayer RAW Packer & Dynamic Camera2 Calibration Metadata (Team 21)
+
+- **What / Why:** Integrated on-device ONNX Runtime Android and contract-compliant `RAW_SENSOR` Bayer packing ahead of live neural inference on Pixel 7:
+  1. **ONNX Runtime Android Dependency (`mobile/android/app/build.gradle.kts`):** Added `com.microsoft.onnxruntime:onnxruntime-android:1.22.0` and `androidResources.noCompress += listOf("onnx", "tflite")` so quantized models can memory-map cleanly.
+  2. **Contract-Compliant Bayer Packer (`RawBayerPacker.kt`):** Implemented pure Kotlin `RAW_SENSOR` (16-bit LE) packing supporting `RGGB`/`BGGR`/`GRBG`/`GBRG`, per-quad dynamic black levels, sensor white level normalization, `alpha` amplification clamped to `AMPLIFIED_INPUT_CEILING = 1.0f`, even-aligned `512x512` center cropping → `(1, 4, 256, 256)` NCHW `[R, G1, B, G2]`, and direct gamma-encoded sRGB `nchwRgbToBitmap` (no double gamma).
+  3. **ONNX Runtime Wrapper (`LumaCamOnnxEngine.kt`):** Loads `lumacam_generator_int8.onnx` from app `filesDir/models/` or APK `assets/models/` (keeping `*.onnx` gitignored per `.gitignore`), attempts `NNAPI` first with loud fallback to `CPU (4T)`, validates contract tensor names (`input_bayer`, `alpha_exposure`, `enhanced_rgb`), returns measured inference latency, and closes native sessions cleanly.
+  4. **Camera2 Calibration & MethodChannel Bridge (`Camera2RawController.kt`, `MainActivity.kt`, `camera2_service.dart`, `gcam_camera_screen.dart`):** Dynamically queried `SENSOR_INFO_WHITE_LEVEL`, `SENSOR_BLACK_LEVEL_PATTERN`, `SENSOR_INFO_COLOR_FILTER_ARRANGEMENT`, and `RAW_SENSOR` stream sizes (never hardcoding Sony constants); loaded `LumaCamOnnxEngine` off the UI thread on init; added `getOnnxStatus` and `loadOnnxModel`; closed `onnxEngine` in `dispose()`; updated HUD pipeline label to report real `ORT <provider>` vs `ISP Burst (ONNX unstaged)`.
+  5. **Staging Docs (`docs/pixel7_benchmarking.md`):** Added `adb push` (no rebuild) and local APK asset staging commands.
+- **Files:** `mobile/android/app/build.gradle.kts`, `mobile/android/app/src/main/kotlin/com/lumacam/lumacam/RawBayerPacker.kt` (new), `mobile/android/app/src/main/kotlin/com/lumacam/lumacam/LumaCamOnnxEngine.kt` (new), `mobile/android/app/src/main/kotlin/com/lumacam/lumacam/Camera2RawController.kt`, `mobile/android/app/src/main/kotlin/com/lumacam/lumacam/MainActivity.kt`, `mobile/lib/core/services/camera2_service.dart`, `mobile/lib/presentation/screens/gcam_camera_screen.dart`, `docs/pixel7_benchmarking.md`, `Progress.md`, `CHANGELOG.md`.
+- **Verification:**
+  - `cd mobile; flutter analyze` → **No issues found! (6.1s)**
+  - `cd mobile; flutter test` → **2/2 passed**
+  - `cd mobile; flutter build apk --debug` → **Built `build\app\outputs\flutter-apk\app-debug.apk` (132.2s)**
+- **Impact / Follow-ups:** Ready for live `RAW_SENSOR` capture wiring and Pixel 7 NNAPI profiling once converged weights are trained and **OD-1** (app EV slider → raw `α` mapping) is signed off.
+
 ### Fix & Feat — Mobile Recycled-Bitmap Fix, Honest Telemetry, Zoom, Tap-to-Focus, PRO Controls & Gallery Navigation (Team 21)
 
 - **What / Why:** Fixed a post-recycle bitmap bug, eliminated fabricated live PSNR/SSIM telemetry, and wired the remaining Camera2 UX controls in the Flutter/Android app:

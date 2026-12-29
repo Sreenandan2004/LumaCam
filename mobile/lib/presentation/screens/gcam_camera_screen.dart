@@ -374,6 +374,9 @@ class _GCamCameraScreenState extends State<GCamCameraScreen> with SingleTickerPr
       exposureTimeNs: _isManualExposure ? _manualExposureTimeNs : _liveExposureTimeNs,
       zoomRatio: _selectedZoom,
       activeDevice: _camera2Service.sensorName,
+      pipelineLabel: _camera2Service.onnxLoaded
+          ? 'ORT ${_camera2Service.onnxProvider} • INT8'
+          : 'ISP Burst (ONNX unstaged)',
       ispStage: _useIspPipeline
           ? 'Lucky Imaging + Chroma Clean + Edge Pop'
           : 'Bypassed (Raw Anchor Decode)',

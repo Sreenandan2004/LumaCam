@@ -83,6 +83,12 @@ class Camera2RawController(
     private var exposureTimeRangeNs: Range<Long>? = null
 
     private var isRawSupported: Boolean = false
+    private var rawCaptureWidth: Int? = null
+    private var rawCaptureHeight: Int? = null
+    private var rawWhiteLevel: Float? = null
+    private var rawBlackLevels: FloatArray? = null
+    private var bayerPattern: RawBayerPacker.BayerPattern? = null
+    private val onnxEngine = LumaCamOnnxEngine(context)
     private var selectedCameraId: String = "0"
     private var previewWidth: Int = 1280
     private var previewHeight: Int = 720
@@ -169,6 +175,8 @@ class Camera2RawController(
     @SuppressLint("MissingPermission")
     fun initialize(result: MethodChannel.Result) {
         startBackgroundThread()
+        // Load ONNX Runtime generator off the main thread when a staged/bundled model exists.
+        backgroundHandler?.post { onnxEngine.load(preferNnapi = true) }
 
         try {
             for (id in cameraManager.cameraIdList) {
@@ -189,17 +197,43 @@ class Camera2RawController(
                     isoRange?.let { manualIso = manualIso.coerceIn(it.lower, it.upper) }
                     exposureTimeRangeNs?.let { manualExposureTimeNs = manualExposureTimeNs.coerceIn(it.lower, it.upper) }
 
-                    // Probe RAW_SENSOR capability
+                    // Probe RAW_SENSOR capability and sensor calibration constants (never hardcode Sony values)
                     val capabilities = characteristics.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
                     isRawSupported = capabilities?.any {
                         it == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW
                     } ?: false
+
+                    characteristics.get(CameraCharacteristics.SENSOR_INFO_WHITE_LEVEL)?.let {
+                        rawWhiteLevel = it.toFloat()
+                    }
+                    characteristics.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { blp ->
+                        rawBlackLevels = floatArrayOf(
+                            blp.getOffsetForIndex(0, 0).toFloat(),
+                            blp.getOffsetForIndex(1, 0).toFloat(),
+                            blp.getOffsetForIndex(0, 1).toFloat(),
+                            blp.getOffsetForIndex(1, 1).toFloat()
+                        )
+                    }
+                    characteristics.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)?.let { cfa ->
+                        try {
+                            bayerPattern = RawBayerPacker.BayerPattern.fromCamera2Arrangement(cfa)
+                        } catch (e: IllegalArgumentException) {
+                            Log.w(TAG, e.message ?: "Unsupported Bayer CFA")
+                            bayerPattern = null
+                        }
+                    }
 
                     aeCompensationRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
                     aeCompensationStep = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
 
                     val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                     if (map != null) {
+                        val rawSizes = map.getOutputSizes(ImageFormat.RAW_SENSOR)
+                        if (rawSizes != null && rawSizes.isNotEmpty()) {
+                            val chosenRaw = rawSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                            rawCaptureWidth = chosenRaw?.width
+                            rawCaptureHeight = chosenRaw?.height
+                        }
                         val surfaceSizes = map.getOutputSizes(SurfaceTexture::class.java)
                         val chosenPreview = surfaceSizes.firstOrNull { it.width == 1920 && it.height == 1080 }
                             ?: surfaceSizes.firstOrNull { it.width == 1280 && it.height == 720 }
@@ -300,7 +334,13 @@ class Camera2RawController(
                             "minIso" to minIso,
                             "maxIso" to maxIso,
                             "minExposureTimeNs" to minExp,
-                            "maxExposureTimeNs" to maxExp
+                            "maxExposureTimeNs" to maxExp,
+                            "bayerPattern" to bayerPattern?.name,
+                            "rawWhiteLevel" to rawWhiteLevel?.toDouble(),
+                            "rawCaptureWidth" to rawCaptureWidth,
+                            "rawCaptureHeight" to rawCaptureHeight,
+                            "onnxLoaded" to onnxEngine.isLoaded,
+                            "onnxProvider" to onnxEngine.activeProvider
                         )
                         result.success(response)
                     }
@@ -519,9 +559,39 @@ class Camera2RawController(
                 "zoomRatio" to currentZoomRatio.toDouble(),
                 "lastCaptureLatencyMs" to lastCaptureLatencyMs,
                 "isManualExposure" to isManualExposure,
-                "isRawSupported" to isRawSupported
+                "isRawSupported" to isRawSupported,
+                "bayerPattern" to bayerPattern?.name,
+                "rawWhiteLevel" to rawWhiteLevel?.toDouble(),
+                "onnxLoaded" to onnxEngine.isLoaded,
+                "onnxProvider" to onnxEngine.activeProvider
             )
         )
+    }
+
+    /**
+     * Reports on-device ONNX Runtime model load status and RAW_SENSOR calibration metadata.
+     */
+    fun getOnnxStatus(result: MethodChannel.Result) {
+        val status = onnxEngine.getStatusMap().toMutableMap()
+        status["isRawSupported"] = isRawSupported
+        status["bayerPattern"] = bayerPattern?.name
+        status["rawWhiteLevel"] = rawWhiteLevel?.toDouble()
+        status["rawBlackLevels"] = rawBlackLevels?.map { it.toDouble() }
+        status["rawCaptureWidth"] = rawCaptureWidth
+        status["rawCaptureHeight"] = rawCaptureHeight
+        result.success(status)
+    }
+
+    /**
+     * Attempts to load/reload the staged ONNX generator off the UI thread.
+     */
+    fun loadOnnxModel(preferNnapi: Boolean, result: MethodChannel.Result) {
+        startBackgroundThread()
+        backgroundHandler?.post {
+            onnxEngine.load(preferNnapi = preferNnapi)
+            val status = onnxEngine.getStatusMap()
+            activity.runOnUiThread { result.success(status) }
+        }
     }
 
     /**
@@ -946,6 +1016,8 @@ class Camera2RawController(
 
             surfaceTextureEntry?.release()
             surfaceTextureEntry = null
+
+            onnxEngine.close()
 
             stopBackgroundThread()
             result.success(true)

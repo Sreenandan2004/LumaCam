@@ -180,7 +180,7 @@ LumaCam/
 │       ├── lumacam_generator.onnx
 │       └── lumacam_generator_int8.onnx
 ├── mobile/                                 # Workstream 3: Flutter & Android Native App
-│   ├── android/                            # Native Android Host (Camera2RawController.kt, MainActivity.kt)
+│   ├── android/                            # Native Android Host (Camera2RawController, LumaCamOnnxEngine, RawBayerPacker)
 │   ├── ios/                                # iOS Flutter runner configuration
 │   ├── assets/                             # Bundled showcase figures & before/after sample assets
 │   ├── lib/                                # Flutter UI & services

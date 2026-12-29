@@ -62,6 +62,13 @@ class MainActivity : FlutterActivity() {
                 "getTelemetry" -> {
                     camera2RawController?.getTelemetry(result)
                 }
+                "getOnnxStatus" -> {
+                    camera2RawController?.getOnnxStatus(result)
+                }
+                "loadOnnxModel" -> {
+                    val preferNnapi = call.argument<Boolean>("preferNnapi") ?: true
+                    camera2RawController?.loadOnnxModel(preferNnapi, result)
+                }
                 "captureImage" -> {
                     val alpha = call.argument<Double>("alpha") ?: 100.0
                     val quarterTurns = call.argument<Int>("quarterTurns") ?: 0
