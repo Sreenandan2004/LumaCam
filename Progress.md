@@ -5,7 +5,7 @@
 > **Development Hardware**: Local NVIDIA GTX 1650 (4GB VRAM) for testing + Google AI Pro / Colab / Kaggle P100 for full training  
 > **Academic Context**: Final Year Capstone Project — Team 21 (SCTCE, Guided by Asst. Prof. Arya Sreedhar)  
 > **Team Members**: Sreelakshmi A (262), Sreenandan S (263), Sreeveni R (264)  
-> **Last Updated**: December 28, 2026 (change history: [`CHANGELOG.md`](CHANGELOG.md))
+> **Last Updated**: December 29, 2026 (change history: [`CHANGELOG.md`](CHANGELOG.md))
 
 ---
 
@@ -54,7 +54,9 @@ The following core modules, training infrastructure, and tests have been impleme
 | [evaluations/metrics_guide.md](evaluations/metrics_guide.md) | Metrics & Presentation Guide | ✅ Complete (2026-10-26, Nandan) | Comprehensive teacher guide explaining visual figures, Attention Gate XAI, PSNR/SSIM/LPIPS formulas, latency targets, and viva Q&A talking points. |
 | [edge_opt/benchmark_onnx.py](edge_opt/benchmark_onnx.py) | ONNX Runtime Profiler | ✅ Complete (2026-10-26, Nandan) | Automated latency and throughput benchmarking for exported ONNX graphs across execution providers. |
 | [edge_opt/quantize_int8.py](edge_opt/quantize_int8.py) | INT8 PTQ Quantizer | ✅ Complete (2026-10-26, Nandan) | Converts FP32 ONNX graph to INT8 QDQ precision, shrinking model from 31.16 MB to 7.94 MB (74.5% reduction) for Google Pixel 7 Tensor G2 NPU. |
-| [docs/pixel7_benchmarking.md](docs/pixel7_benchmarking.md) | Pixel 7 Edge Guide | ✅ Complete (2026-10-26, Nandan) | Step-by-step ADB hardware profiling instructions and automation script for Google Pixel 7 Tensor G2. |
+| [edge_opt/export_tflite.py](edge_opt/export_tflite.py) | LiteRT (`.tflite`) Converter | ✅ Complete (2026-12-29) | Converts FP32 ONNX → TF SavedModel (NHWC) → FP32 & INT8 PTQ `.tflite` flatbuffers with parity auditing on Linux/Colab/WSL2; fails fast on Windows without Linux LiteRT deps. |
+| [edge_opt/benchmark_pixel7.ps1](edge_opt/benchmark_pixel7.ps1) | Pixel 7 ADB Profiler | ✅ Complete (upgraded 2026-12-29) | Auto-detects `adb.exe`, stages `.onnx`/`.tflite`, runs `onnxruntime_perf_test` or `benchmark_model` across CPU/GPU/NNAPI, logs thermal & RAM telemetry, and exports JSON/Markdown reports against the 33.3 ms (30 FPS) target. |
+| [docs/pixel7_benchmarking.md](docs/pixel7_benchmarking.md) | Pixel 7 Edge Guide | ✅ Complete (updated 2026-12-29) | Compares ONNX Runtime Android vs LiteRT deployment paths, records real host CPU baseline, and gives step-by-step ADB profiling commands. |
 | [mobile/lib/main.dart](mobile/lib/main.dart) | Pixel GCam Flutter App | ✅ Complete (2026-11-02, Team 21) | AMOLED GCam UI with live Camera2 30-60 FPS sensor stream, dynamic Auto-Exposure EV compensation, BURST/NIGHT SIGHT/PRO carousel, Lucky Imaging anchor fusion, and native MediaStore gallery saving. |
 | [project_presentation/contents.md](project_presentation/contents.md) | Presentation Slide Deck & Script | ✅ Complete (2026-11-01, Team 21) | 16-slide detailed presentation script spanning the 8 required sections, speaker notes, examiner viva defense Q&A, and demo playbook. |
 | [project_presentation/assets/](project_presentation/assets/) | Curated Presentation Assets | ✅ Complete (2026-11-01, Team 21) | 11 publication-grade assets including 300 DPI loss curves, block diagrams, XAI heatmaps, and side-by-side crops. |

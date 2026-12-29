@@ -11,6 +11,22 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Feat — LiteRT (`.tflite`) Converter, Pixel 7 Multi-Delegate ADB Profiler & ONNX Comparison Runner (Team 21)
+
+- **What / Why:** Completed the software tooling and desktop baseline for Step 2 (Edge Runtime & On-Device Pixel 7 Profiling). Currently `quantize_int8.py` only emits QDQ INT8 `.onnx` and `benchmark_pixel7.ps1` only staged the model without executing any benchmark binary or collecting device telemetry:
+  1. **ONNX → LiteRT Converter (`edge_opt/export_tflite.py`):** Added an `onnx2tf` + `TFLiteConverter` exporter producing both `lumacam_fp32.tflite` and `lumacam_int8.tflite` (default float32 I/O with opt-in `--int8-io`), reusing `SIDCalibrationDataReader` with NCHW↔NHWC layout transforms, SavedModel signature key mapping, ONNX-vs-TFLite parity auditing (PSNR, MAE, latency), and `--check-env`. Fails fast with actionable Linux/Colab/WSL2 instructions on Windows where `ai-edge-litert` has no wheel.
+  2. **Pixel 7 ADB Multi-Delegate Profiler (`edge_opt/benchmark_pixel7.ps1`):** Upgraded from a push-only script to a real profiler supporting both `onnxruntime_perf_test` (CPU, NNAPI) and LiteRT `benchmark_model` (CPU, GPU, NNAPI). Auto-detects `adb.exe` from `PATH` or `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`, captures before/after battery temperature, thermal status, and `MemAvailable`, parses latency/P95/FPS/peak RAM against the `33.33 ms` (30 FPS) target, outputs `results/pixel7_benchmark.json` and `results/pixel7_benchmark.md`, and supports `-DryRun`. Fails loudly (exit 2) when no native binary is staged — never fabricates metrics.
+  3. **ONNX Benchmark Enhancements (`edge_opt/benchmark_onnx.py`):** Added backward-compatible `--provider`, `--compare` (FP32 vs INT8 side-by-side speedup/size delta), `--json-out`, `min_latency_ms`/`max_latency_ms`, and `meets_30fps_target`.
+  4. **Docs & Gitignore:** Updated `docs/pixel7_benchmarking.md` with Option A (ONNX Runtime Android) vs Option B (LiteRT), real host CPU baseline, and ADB profiling instructions; added `edge_opt/tools/` to `.gitignore`; updated `AGENTS.md` § 5 and `Progress.md`.
+  5. **Unit Tests (`tests/unit/test_export_tflite.py`, `tests/unit/test_onnx_benchmark.py`):** Added tests for NCHW↔NHWC round-tripping, calibration loading, signature key mapping, empty-batch/missing-dep/missing-model failures, and unknown ORT provider validation.
+- **Files:** `edge_opt/export_tflite.py` (new), `edge_opt/benchmark_pixel7.ps1`, `edge_opt/benchmark_onnx.py`, `tests/unit/test_export_tflite.py` (new), `tests/unit/test_onnx_benchmark.py`, `docs/pixel7_benchmarking.md`, `.gitignore`, `AGENTS.md`, `Progress.md`, `CHANGELOG.md`.
+- **Verification:**
+  - `.\.venv\Scripts\python.exe -m pytest tests/unit -v` → **71 passed, 4 warnings in 49.55s**
+  - `.\.venv\Scripts\python.exe edge_opt/export_tflite.py --check-env` → JSON report (`ready: false`, missing `onnx2tf`, `tensorflow` on Windows, exit 1)
+  - `powershell -ExecutionPolicy Bypass -File edge_opt/benchmark_pixel7.ps1 -Runtime onnx -DryRun` → exit 0, auto-detected `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`, printed planned `cpu` & `nnapi` commands
+  - `.\.venv\Scripts\python.exe edge_opt/benchmark_onnx.py --compare --runs 10 --warmup 3 --provider CPUExecutionProvider --json-out results/onnx_desktop_benchmark.json` → FP32 31.16 MB (122.97 ms mean, P95 131.83 ms, 8.1 FPS) vs INT8 QDQ 7.94 MB (**-74.5%**, 125.91 ms mean, P95 135.26 ms, 7.9 FPS, 0.98x on x86 CPU)
+- **Impact / Follow-ups:** Remaining hardware steps (external to Windows host): run `edge_opt/export_tflite.py` on Linux/Colab/WSL2 if shipping `.tflite`, stage the arm64-v8a `onnxruntime_perf_test` or `benchmark_model` binary in `edge_opt/tools/`, connect the Pixel 7 via USB, and run `edge_opt/benchmark_pixel7.ps1` to capture real Tensor G2 delegate latency and thermal behavior.
+
 ### Feat — Google Colab T4 Training Notebook with Drive Persistence & Kaggle SID Fetch (Team 21)
 
 - **What / Why:** Created a ready-to-run Google Colab training notebook (`notebooks/train_lumacam_colab.ipynb`) to bypass Kaggle's congested `GPU T4 x2` batch queue while retaining the exact model, dataset cache, and post-training audit workflow:
