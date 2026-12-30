@@ -139,6 +139,7 @@ LumaCam/
 ├── CHANGELOG.md                            # Mandatory change log (see Section 0, Master Rules)
 ├── Progress.md                             # Milestone status & next steps
 ├── README.md                               # Public project documentation & quick-start guide
+├── train.md                                # Complete model training, export, PTQ & deployment playbook
 ├── app.py                                  # Interactive Streamlit camera demo & metrics dashboard
 ├── demo_raw_camera.py                      # Offline Bayer raw camera simulator & CLI demo
 ├── Report/                                 # Phase 1 Capstone Project Report

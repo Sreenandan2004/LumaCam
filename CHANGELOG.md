@@ -11,6 +11,13 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Docs — Complete Training, Export, INT8 PTQ & Deployment Playbook (`train.md`) (Team 21)
+
+- **What / Why:** Created `train.md` so team members and AI coding assistants have a single verified reference covering dataset setup (`moodoki/sid-sony`), official SID splits (`0xxxx`/`2xxxx`/`1xxxx`), all 3 training paths (Google Colab T4 with Drive persistence, Kaggle P100/T4 with 110m quota guard, Local GTX 1650 via `model/train.py`), post-training ONNX export, QDQ INT8 calibration/audit, `split=test` evaluation, LiteRT `.tflite` export, and Android/Pixel 7 staging. Updated `README.md` test count (71) and linked `train.md` in `AGENTS.md` § 5.
+- **Files:** `train.md` (new), `AGENTS.md`, `README.md`, `CHANGELOG.md`.
+- **Verification:** Ran `.\.venv\Scripts\python.exe -m pytest tests/unit -q`.
+- **Impact / Follow-ups:** Pushed alongside recent mobile ORT/Camera2/doc commits (`744e701`, `4ab8d18`, `c1e13a3`) to `origin/dev` and `origin/main` so all team members can pull the latest baseline immediately.
+
 ### Docs — Base Paper Notes, Phase 1 Deliverables Inventory & Refreshed `me.md` (Team 21)
 
 - **What / Why:** Closed the missing documentation items referenced in `Progress.md` and replaced the stale October sprint checklist in `me.md` with the current `dev` status:

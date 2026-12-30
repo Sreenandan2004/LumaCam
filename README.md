@@ -150,11 +150,14 @@ cd LumaCam
 # Install Python dependencies
 pip install -r requirements.txt
 
-# Run all 56 automated Python unit tests
+# Run all 71 automated Python unit tests
 python -m pytest tests/unit -v
 
 # Launch the interactive Streamlit demo
 streamlit run app.py
+
+# Full training, ONNX export, and INT8 quantization guide
+# See train.md
 
 # Analyze & test the Flutter mobile app
 cd mobile && flutter analyze && flutter test
