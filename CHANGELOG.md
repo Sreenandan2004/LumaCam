@@ -11,6 +11,20 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Perf & Fix — SID loader crops before float conversion; cache never fills the disk (Lakshmi)
+
+- **What / Why:** Preparation for the 150-epoch Kaggle run. **Branch sequence (merge in this order):**
+  1. `feature/dataset-crop-first` (this entry), 2. `feature/model-kaggle-resume`, 3. `feature/model-eval-metrics`.
+  - `SIDSonyDataset` read each whole 12 MP frame and converted it to float32 before cropping a 512×512 patch (~2% of it).
+    Cached frames are now memory-mapped and only the patch is converted. Returned values are unchanged.
+  - Caching train + val needs ~58 GB (1,865 + 234 short and 161 + 20 long frames in the official lists), which may not fit
+    on a cloud disk. The cache now stops writing when space is low and reserves room for the long frames, whose
+    demosaicing is the slow step. Frames that are not cached are decoded from `.ARW` as before.
+- **Files:** `model/datasets/sid_dataset.py`, `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit/test_sid_dataset.py -q` → 15 passed (2 new). Full-size cached sample on a
+  laptop CPU: 200.3 ms before, 15.9 ms after.
+- **Impact / Follow-ups:** No contract change and existing caches stay valid. Kaggle epoch time still has to be measured.
+
 ### Docs — Add Multi-Account Kaggle Chaining & Fresh-Start Guide to `train.md` (Team 21)
 
 - **What / Why:** Expanded `train.md` § 0 and § 3 with explicit step-by-step instructions covering:
