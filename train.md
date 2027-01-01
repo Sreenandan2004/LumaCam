@@ -9,7 +9,7 @@
 
 ## 0. Critical Rules & Compatibility Warnings (Read First!)
 
-1. **Do NOT resume pre-`f56bf4c` checkpoints:** Any checkpoint trained before `f56bf4c` (2026-10-12) lacks `GroupNorm` (`ag*.norm`) in the Spatial Attention Gates and uses pre-`log2` FiLM conditioning. Start fresh from Epoch 1 on the current `dev` / `main` architecture.
+1. **Start Fresh from Epoch 1 (Do NOT resume old Epoch-5 `checkpoints/lumacam_best.pt`):** The legacy `checkpoints/lumacam_best.pt` in `checkpoints/` predates commit `f56bf4c` (missing all 8 `ag1.norm`–`ag4.norm` `GroupNorm` weights, pre-`log2` FiLM scaling, and discriminator/optimizer states). Always begin Chunk 1 cleanly from **Epoch 1** on the current `dev` / `main` architecture, then chain `lumacam_latest.pt` from those new runs onward.
 2. **Always enforce official SID splits:** Never mix scenes when scanning directories. [`SIDSonyDataset`](model/datasets/sid_dataset.py) uses `SID_SPLIT_PREFIXES = {"train": "0", "test": "1", "val": "2"}`:
    - Training: `split="train"` (`0xxxx`)
    - Validation / Calibration: `split="val"` (`2xxxx`)
@@ -80,17 +80,33 @@ Use [`notebooks/train_lumacam_colab.ipynb`](notebooks/train_lumacam_colab.ipynb)
 
 ---
 
-## 3. Option B — Train on Kaggle P100 / T4
+## 3. Option B — Train on Kaggle P100 / T4 (Single or Multi-Account Workflow)
 
-Use [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipynb).
+Use [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipynb). With `/tmp/sid_cache`, **150 epochs takes ~2.5–4 GPU hours total**—one 30h account is plenty, and two separate team accounts (60 hrs combined) can run parallel experiments or relay-chain seamlessly.
 
-### Step-by-Step:
-1. Open Kaggle $\rightarrow$ **Create $\rightarrow$ New Notebook $\rightarrow$ Import Notebook** (`notebooks/train_lumacam_kaggle.ipynb`) or push via Kaggle CLI (`kaggle kernels push`).
-2. **Settings:** Enable **Internet ON** and **Accelerator GPU P100** (prefer `GPU P100` over `GPU T4 x2` if available, as `T4 x2` batch queues often stall). Your Kaggle account must be **phone-verified**.
-3. **Attach Dataset:** Click **+ Add Input** and attach `moodoki/sid-sony`.
-4. **Session Quota Guard:** Cell 4 enforces `MAX_TRAIN_MINUTES = 110` (~1.8 hrs max per session) so runs save `lumacam_latest.pt` + `lumacam_best.pt` cleanly before timing out or draining your 30h/week quota.
-5. **Multi-Session Resume:**
-   - Download `checkpoints/lumacam_latest.pt` from your finished Kaggle output, upload it as a private Kaggle Dataset, attach it via **+ Add Input**, and re-run—Cell 5 auto-detects `lumacam_latest.pt` under `/kaggle/input/`.
+### Part 1: Fresh Run (Chunk 1 — Starting at Epoch 1)
+1. **Account Requirements:** Ensure the Kaggle account is **phone-verified** in Kaggle **Settings** (each teammate uses their own verified account).
+2. **Import Notebook:** Click **Create $\rightarrow$ New Notebook $\rightarrow$ File $\rightarrow$ Import Notebook** and upload [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipynb) (Cell 2 clones `-b dev` from GitHub automatically).
+3. **Attach Dataset Only (Do NOT attach old Epoch-5 weights):** Under **Input $\rightarrow$ + Add Input**, attach **`moodoki/sid-sony`**. Leave any legacy `lumacam_best.pt` unattached so Chunk 1 starts cleanly at Epoch 1.
+4. **Configure Session Settings:**
+   - **Internet:** **ON**
+   - **Accelerator:** Select **`GPU P100`** if available (faster queue allocation). If only **`GPU T4 x2`** appears and batch **Commit** sits `Queued...`, click **Start Session** (power icon) and run **Interactive** (`Run All`).
+5. **Run & Save Backups:**
+   - Cell 4 stops safely at **`MAX_TRAIN_MINUTES = 110`** (~1.8 hrs max per session) or Epoch 150, saving both `checkpoints/lumacam_latest.pt` (full G/D/optimizers/schedulers/history) and `checkpoints/lumacam_best.pt`.
+   - When the session finishes (or before closing an Interactive session), download **`checkpoints/lumacam_latest.pt`** and **`checkpoints/lumacam_best.pt`** from Output.
+
+### Part 2: Relay-Chaining Remaining Epochs (Same Account or Second Kaggle Account)
+*Note: You cannot split Epoch 1–75 and Epoch 76–150 simultaneously—Epoch 76 depends sequentially on Epoch 75's weights. Chain chunks sequentially using `lumacam_latest.pt`:*
+1. On the **second Kaggle account** (or same account), click **Create $\rightarrow$ New Dataset** (Private), upload **`lumacam_latest.pt`** from the finished Chunk 1, and name it e.g. `lumacam-resume-ckpt`.
+2. Import [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipynb), turn **Internet ON** + **GPU** on.
+3. Under **+ Add Input**, attach **both** `moodoki/sid-sony` **and** `lumacam-resume-ckpt`.
+4. Run All — **Cell 5 automatically scans `/kaggle/input` for `lumacam_latest.pt`**, restores generator, discriminator, Adam states, CosineAnnealing schedulers, and loss history, and continues seamlessly at **`completed_epoch + 1`**.
+5. Repeat until `EPOCHS = 150` finishes and Cell 9 exports ONNX FP32/INT8 + `results/benchmark_report.md`.
+
+### Part 3: Running 2 Accounts Simultaneously (Recommended Team Setup)
+Since both accounts clone `-b dev` read-only and isolate outputs in their own `/kaggle/working/`, two teammates can run **simultaneously with zero conflicts**:
+- **Parallel Hyperparameter Tuning (Epochs 1–40):** Run default config on **Account 1** (`BATCH_SIZE = 4`, `lr = 1e-4`, `lambda_ms_ssim = 10.0`, `lambda_adv = 1.0`), and test a structural variant on **Account 2** (e.g. `BATCH_SIZE = 8`, `lr = 2e-4`, or `lambda_ms_ssim = 20.0`, `lambda_adv = 0.5`). Around Epoch 40, compare `Val PSNR`, `Val SSIM`, and `enhancement_comparison.png`, and relay-chain **only the winner's `lumacam_latest.pt`** to Epoch 150.
+- **Parallel Ablation Study (For Report Chapter 6):** Run the full GAN on **Account 1** while **Account 2** runs a non-adversarial baseline (`WARMUP_EPOCHS = 150` / `lambda_adv = 0.0`) on the exact same SID splits to measure PatchGAN's true perceptual/PSNR impact.
 
 ---
 

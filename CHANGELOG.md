@@ -11,6 +11,16 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Docs — Add Multi-Account Kaggle Chaining & Fresh-Start Guide to `train.md` (Team 21)
+
+- **What / Why:** Expanded `train.md` § 0 and § 3 with explicit step-by-step instructions covering:
+  1. Starting Chunk 1 cleanly from Epoch 1 instead of resuming the legacy pre-`f56bf4c` Epoch-5 `checkpoints/lumacam_best.pt`.
+  2. Multi-account / multi-session sequential relay chaining via `lumacam_latest.pt` uploaded as a Private Kaggle Dataset (auto-detected under `/kaggle/input` by Cell 5), plus Interactive vs Batch Commit guidance for `GPU T4 x2` queues.
+  3. Simultaneous two-account workflows (parallel hyperparameter tuning race to Epoch ~40 and non-adversarial PatchGAN ablation baseline).
+- **Files:** `train.md`, `CHANGELOG.md`.
+- **Verification:** Docs-only update grounded directly in `notebooks/train_lumacam_kaggle.ipynb` and `checkpoints/lumacam_best.pt`; synced across `dev` and `main`.
+- **Impact / Follow-ups:** Team members can follow `train.md` § 3 immediately to start Epoch 1 and chain across both 30-hour Kaggle accounts.
+
 ### Docs — Complete Training, Export, INT8 PTQ & Deployment Playbook (`train.md`) (Team 21)
 
 - **What / Why:** Created `train.md` so team members and AI coding assistants have a single verified reference covering dataset setup (`moodoki/sid-sony`), official SID splits (`0xxxx`/`2xxxx`/`1xxxx`), all 3 training paths (Google Colab T4 with Drive persistence, Kaggle P100/T4 with 110m quota guard, Local GTX 1650 via `model/train.py`), post-training ONNX export, QDQ INT8 calibration/audit, `split=test` evaluation, LiteRT `.tflite` export, and Android/Pixel 7 staging. Updated `README.md` test count (71) and linked `train.md` in `AGENTS.md` § 5.
