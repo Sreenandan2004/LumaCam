@@ -11,11 +11,24 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Fix — SID loader was dropping 85% of the dataset (Lakshmi)
+
+- **What / Why:** Found by a 3-epoch Kaggle trial, which reported 280 training pairs instead of 1,865. SID has up to ten or more
+  short frames per scene (`00001_00`, `00001_01`, ...) but one long exposure (`00001_00_10s`). The directory scan matched on
+  scene **and** frame number, so only `_00` frames were used: 280 / 1,865 train, 36 / 234 val and 93 / 598 test pairs.
+  It now matches on scene ID, and raises if a scene does not have exactly one long exposure. On Windows the scan also listed
+  every file twice; that is fixed too. Merge fourth, after `feature/model-eval-metrics`.
+- **Files:** `model/datasets/sid_dataset.py`, `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** With the file names of `moodoki/sid-sony`, the scan returns exactly the official pair lists for all three
+  splits. Both new tests fail on the old loader. `python -m pytest tests/unit` → 79 passed, 4 skipped.
+- **Impact / Follow-ups:** An epoch is now 6.7× longer (466 batches instead of 70 at batch size 4), so 150 epochs is no longer
+  the right target; choose it by total steps. Earlier results, including the 20.79 dB, came from the reduced data.
+
 ### Fix — Benchmark uses the whole test split and standard SSIM; calibration covers all scenes (Lakshmi)
 
 - **What / Why:**
-  - `evaluate.py --samples 20` took the first 20 sorted pairs, which cover only 2 of the SID test scenes (10003, 10006). Samples are
-    now spread evenly, and `--samples 0` uses the whole split. INT8 calibration had the same problem and the same fix.
+  - `evaluate.py --samples 20` took the first 20 sorted pairs, which cover only 2 of the SID test scenes (10003, 10006) once
+    all frames are paired (see the pairing fix above; before it, they covered about 10). Samples are now spread evenly, and `--samples 0` uses the whole split. INT8 calibration had the same problem and the same fix.
   - Scenes 10034, 10045 and 10172 are excluded, because the SID authors list them as misaligned.
   - `calculate_ssim` used whole-image mean and variance, which is not comparable with the published 0.787. It now uses
     standard 11×11 Gaussian-window SSIM from `torchmetrics` (already a requirement).

@@ -34,7 +34,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import Tuple, List, Optional, Union
+from typing import Dict, Tuple, List, Optional, Union
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -191,21 +191,29 @@ class SIDSonyDataset(Dataset):
         return pairs
 
     def _scan_pairs_from_directories(self) -> List[Tuple[Path, Path, float, float]]:
-        """Pairs every '<data_root>/short/*.ARW' with the long exposure of the same scene."""
+        """
+        Pairs every '<data_root>/short/*.ARW' with the one long exposure of the same scene ID. The frame
+        number differs: 00001_00_0.1s ... 00001_09_0.1s all belong to 00001_00_10s.
+
+        Raises:
+            ValueError: If a short frame's scene does not have exactly one long exposure.
+        """
         pairs = []
         short_dir = self.data_root / "short"
         long_dir = self.data_root / "long"
         if short_dir.is_dir() and long_dir.is_dir():
-            short_files = sorted(list(short_dir.glob("*.ARW")) + list(short_dir.glob("*.arw")))
+            short_files = sorted(set(short_dir.glob("*.ARW")) | set(short_dir.glob("*.arw")))
+            longs_by_scene: Dict[str, List[Path]] = {}
+            for l_path in sorted(set(long_dir.glob("*.ARW")) | set(long_dir.glob("*.arw"))):
+                longs_by_scene.setdefault(l_path.name.split("_")[0], []).append(l_path)
             for s_path in short_files:
-                # Sony SID format: ID_scene_exposure.ARW e.g., 00001_00_0.1s.ARW
-                prefix = "_".join(s_path.stem.split("_")[:2])
-                long_matches = list(long_dir.glob(f"{prefix}_*s.ARW")) + list(long_dir.glob(f"{prefix}_*s.arw"))
-                if long_matches:
-                    l_path = long_matches[0]
-                    s_exp = _parse_exposure_time(s_path.name)
-                    l_exp = _parse_exposure_time(l_path.name)
-                    pairs.append((s_path, l_path, s_exp, l_exp))
+                matches = longs_by_scene.get(s_path.name.split("_")[0], [])
+                if len(matches) != 1:
+                    raise ValueError(f"Expected one long exposure for {s_path.name}, found {len(matches)}")
+                l_path = matches[0]
+                pairs.append(
+                    (s_path, l_path, _parse_exposure_time(s_path.name), _parse_exposure_time(l_path.name))
+                )
         return pairs
 
     def __len__(self) -> int:

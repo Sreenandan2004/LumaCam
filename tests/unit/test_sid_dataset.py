@@ -96,6 +96,28 @@ class TestOfficialSplit(_FakeSonyTree):
             SIDSonyDataset(self.root, split="train")
 
 
+class TestScenePairing(_FakeSonyTree):
+    def test_all_short_frames_of_a_scene_are_paired(self):
+        """Frames _01, _02... share the scene's single _00 long exposure (previously dropped: 85% of SID)."""
+        for name in ("00001_01_0.1s.ARW", "00001_02_0.04s.ARW"):
+            (self.sony / "short" / name).touch()
+        pairs = SIDSonyDataset(self.sony, split="train").file_pairs
+        self.assertEqual(
+            [(short.name, long.name) for short, long, _, _ in pairs],
+            [
+                ("00001_00_0.1s.ARW", "00001_00_10s.ARW"),
+                ("00001_01_0.1s.ARW", "00001_00_10s.ARW"),
+                ("00001_02_0.04s.ARW", "00001_00_10s.ARW"),
+                ("00002_00_0.04s.ARW", "00002_00_10s.ARW"),
+            ],
+        )
+
+    def test_short_frame_without_long_exposure_fails_loudly(self):
+        (self.sony / "short" / "00005_00_0.1s.ARW").touch()
+        with self.assertRaises(ValueError):
+            SIDSonyDataset(self.sony, split="train")
+
+
 class TestSpreadPairs(unittest.TestCase):
     def test_samples_cover_the_whole_list(self):
         self.assertEqual(spread_pairs(list(range(100)), 4), [0, 25, 50, 75])
