@@ -11,6 +11,38 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Fix — Kaggle notebook fails fast and keeps the best model across sessions (Lakshmi)
+
+- **What / Why:** Problems found while checking `train.md` against the code before the 150-epoch run:
+  - A chained session that never beat the earlier best PSNR ended without `lumacam_best.pt`, so export was skipped. The best
+    model is now carried over, and resuming without it is an error.
+  - With no dataset or GPU attached, the notebook silently trained on synthetic data or on the CPU. It now stops, unless
+    `ALLOW_DUMMY_DATA = True`.
+  - Old pre-`f56bf4c` checkpoints loaded with only a warning (`strict=False`). Loading is now strict.
+  - The time limit ignored validation time. It is now included.
+  - Run settings moved to the top of Cell 1, with new `GIT_REF`, `STOP_EPOCH` (timing trial) and `EXPORT_NOW`. Export now
+    runs only once `EPOCHS` is reached, or on request.
+  - `train.md` § 3 recommended the P100, which Kaggle no longer lists, and quoted an unmeasured "2.5–4 GPU hours".
+- **Files:** `notebooks/train_lumacam_kaggle.ipynb`, `model/train.py` (`find_resume_checkpoint`),
+  `tests/unit/test_kaggle_notebook.py` (new), `train.md`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit/test_kaggle_notebook.py -q` → 5 passed. Not yet run on Kaggle.
+- **Impact / Follow-ups:** To resume, attach both `lumacam_latest.pt` and `lumacam_best.pt`. Checkpoint format is unchanged.
+  The Colab notebook is not changed.
+
+### Perf & Fix — SID loader crops before float conversion; cache never fills the disk (Lakshmi)
+
+- **What / Why:** Preparation for the 150-epoch Kaggle run. **Branch sequence (merge in this order):**
+  1. `feature/dataset-crop-first` (this entry), 2. `feature/model-kaggle-resume`, 3. `feature/model-eval-metrics`.
+  - `SIDSonyDataset` read each whole 12 MP frame and converted it to float32 before cropping a 512×512 patch (~2% of it).
+    Cached frames are now memory-mapped and only the patch is converted. Returned values are unchanged.
+  - Caching train + val needs ~58 GB (1,865 + 234 short and 161 + 20 long frames in the official lists), which may not fit
+    on a cloud disk. The cache now stops writing when space is low and reserves room for the long frames, whose
+    demosaicing is the slow step. Frames that are not cached are decoded from `.ARW` as before.
+- **Files:** `model/datasets/sid_dataset.py`, `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit/test_sid_dataset.py -q` → 15 passed (2 new). Full-size cached sample on a
+  laptop CPU: 200.3 ms before, 15.9 ms after.
+- **Impact / Follow-ups:** No contract change and existing caches stay valid. Kaggle epoch time still has to be measured.
+
 ### Docs — Add Multi-Account Kaggle Chaining & Fresh-Start Guide to `train.md` (Team 21)
 
 - **What / Why:** Expanded `train.md` § 0 and § 3 with explicit step-by-step instructions covering:

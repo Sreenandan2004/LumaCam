@@ -21,7 +21,7 @@ import sys
 import argparse
 import time
 from pathlib import Path
-from typing import Dict, Any, Tuple, Optional
+from typing import Dict, Any, Iterable, Tuple, Optional
 import yaml
 import torch
 import torch.nn as nn
@@ -49,6 +49,26 @@ def calculate_psnr(pred: torch.Tensor, target: torch.Tensor, max_val: float = 1.
     if mse <= 1e-10:
         return 100.0
     return float(20.0 * torch.log10(torch.tensor(max_val) / torch.sqrt(torch.tensor(mse))).item())
+
+
+def find_resume_checkpoint(search_dirs: Iterable[Path]) -> Optional[Path]:
+    """
+    Returns the 'lumacam_latest.pt' under the first directory that has one, or None for a fresh start.
+
+    Raises:
+        ValueError: If that directory holds several, since the right one cannot be guessed.
+        FileNotFoundError: If 'lumacam_best.pt' is not next to it. Without that file, a session that
+            never beats the earlier best PSNR would end with no best model to export.
+    """
+    for directory in search_dirs:
+        found = sorted(Path(directory).rglob("lumacam_latest.pt"))
+        if len(found) > 1:
+            raise ValueError(f"Several checkpoints to resume from, attach only one: {found}")
+        if found:
+            if not found[0].with_name("lumacam_best.pt").is_file():
+                raise FileNotFoundError(f"lumacam_best.pt must be attached next to {found[0]}")
+            return found[0]
+    return None
 
 
 def parse_args() -> argparse.Namespace:
