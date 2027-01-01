@@ -11,6 +11,24 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Fix — Kaggle notebook fails fast and keeps the best model across sessions (Lakshmi)
+
+- **What / Why:** Problems found while checking `train.md` against the code before the 150-epoch run:
+  - A chained session that never beat the earlier best PSNR ended without `lumacam_best.pt`, so export was skipped. The best
+    model is now carried over, and resuming without it is an error.
+  - With no dataset or GPU attached, the notebook silently trained on synthetic data or on the CPU. It now stops, unless
+    `ALLOW_DUMMY_DATA = True`.
+  - Old pre-`f56bf4c` checkpoints loaded with only a warning (`strict=False`). Loading is now strict.
+  - The time limit ignored validation time. It is now included.
+  - Run settings moved to the top of Cell 1, with new `GIT_REF`, `STOP_EPOCH` (timing trial) and `EXPORT_NOW`. Export now
+    runs only once `EPOCHS` is reached, or on request.
+  - `train.md` § 3 recommended the P100, which Kaggle no longer lists, and quoted an unmeasured "2.5–4 GPU hours".
+- **Files:** `notebooks/train_lumacam_kaggle.ipynb`, `model/train.py` (`find_resume_checkpoint`),
+  `tests/unit/test_kaggle_notebook.py` (new), `train.md`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit/test_kaggle_notebook.py -q` → 5 passed. Not yet run on Kaggle.
+- **Impact / Follow-ups:** To resume, attach both `lumacam_latest.pt` and `lumacam_best.pt`. Checkpoint format is unchanged.
+  The Colab notebook is not changed.
+
 ### Perf & Fix — SID loader crops before float conversion; cache never fills the disk (Lakshmi)
 
 - **What / Why:** Preparation for the 150-epoch Kaggle run. **Branch sequence (merge in this order):**
