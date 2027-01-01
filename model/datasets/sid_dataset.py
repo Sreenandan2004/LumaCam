@@ -32,8 +32,9 @@ and are resolved against the same `data_root`.
 
 import os
 import re
+import shutil
 from pathlib import Path
-from typing import Tuple, List, Optional, Union
+from typing import Dict, Tuple, List, Optional, Union
 import numpy as np
 import torch
 from torch.utils.data import Dataset
@@ -42,6 +43,24 @@ from .raw_processing import AMPLIFIED_INPUT_CEILING, pack_raw_bayer_np
 
 # First digit of the SID scene ID -> official split name (Chen et al., 2018).
 SID_SPLIT_PREFIXES = {"train": "0", "test": "1", "val": "2"}
+
+# Free space the cache always leaves on the disk.
+CACHE_MIN_FREE_GB = 2.0
+# Short frames stop being cached earlier, so the long frames (~8 GB for train + val) still fit.
+# Long frames come first because demosaicing them is the slow step; unpacking a short one is cheap.
+CACHE_LONG_RESERVE_GB = 10.0
+
+# Test scenes whose short/long frames are misaligned; the SID authors say to drop them from metrics.
+SID_MISALIGNED_SCENES = ("10034", "10045", "10172")
+
+
+def spread_pairs(pairs: list, count: int) -> list:
+    """
+    Picks `count` evenly spaced items. Pairs are sorted by scene with ~12 each, so taking the
+    first N would cover only one or two scenes.
+    """
+    count = min(count, len(pairs))
+    return [pairs[i * len(pairs) // count] for i in range(count)]
 
 
 def _parse_exposure_time(filename: str) -> float:
@@ -107,7 +126,8 @@ class SIDSonyDataset(Dataset):
                 ID starts with that split's digit. Required for leak-free directory scanning.
             cache_dir: Optional SSD cache directory where decoded short Bayer (.npy uint16) and
                 demosaiced long sRGB (.npy uint8) arrays are stored atomically after first load,
-                cutting subsequent epoch I/O by ~5-10x on cloud GPUs.
+                cutting subsequent epoch I/O by ~5-10x on cloud GPUs. Caching train + val needs
+                ~58 GB; when the disk runs low, remaining frames are decoded from .ARW each time.
 
         Raises:
             FileNotFoundError: If `list_file` is given but does not exist.
@@ -171,38 +191,57 @@ class SIDSonyDataset(Dataset):
         return pairs
 
     def _scan_pairs_from_directories(self) -> List[Tuple[Path, Path, float, float]]:
-        """Pairs every '<data_root>/short/*.ARW' with the long exposure of the same scene."""
+        """
+        Pairs every '<data_root>/short/*.ARW' with the one long exposure of the same scene ID. The frame
+        number differs: 00001_00_0.1s ... 00001_09_0.1s all belong to 00001_00_10s.
+
+        Raises:
+            ValueError: If a short frame's scene does not have exactly one long exposure.
+        """
         pairs = []
         short_dir = self.data_root / "short"
         long_dir = self.data_root / "long"
         if short_dir.is_dir() and long_dir.is_dir():
-            short_files = sorted(list(short_dir.glob("*.ARW")) + list(short_dir.glob("*.arw")))
+            short_files = sorted(set(short_dir.glob("*.ARW")) | set(short_dir.glob("*.arw")))
+            longs_by_scene: Dict[str, List[Path]] = {}
+            for l_path in sorted(set(long_dir.glob("*.ARW")) | set(long_dir.glob("*.arw"))):
+                longs_by_scene.setdefault(l_path.name.split("_")[0], []).append(l_path)
             for s_path in short_files:
-                # Sony SID format: ID_scene_exposure.ARW e.g., 00001_00_0.1s.ARW
-                prefix = "_".join(s_path.stem.split("_")[:2])
-                long_matches = list(long_dir.glob(f"{prefix}_*s.ARW")) + list(long_dir.glob(f"{prefix}_*s.arw"))
-                if long_matches:
-                    l_path = long_matches[0]
-                    s_exp = _parse_exposure_time(s_path.name)
-                    l_exp = _parse_exposure_time(l_path.name)
-                    pairs.append((s_path, l_path, s_exp, l_exp))
+                matches = longs_by_scene.get(s_path.name.split("_")[0], [])
+                if len(matches) != 1:
+                    raise ValueError(f"Expected one long exposure for {s_path.name}, found {len(matches)}")
+                l_path = matches[0]
+                pairs.append(
+                    (s_path, l_path, _parse_exposure_time(s_path.name), _parse_exposure_time(l_path.name))
+                )
         return pairs
 
     def __len__(self) -> int:
         return len(self.file_pairs)
 
     def _atomic_save_npy(self, target_path: Path, arr: np.ndarray) -> None:
-        """Writes an .npy array atomically so multi-worker loaders never read partial files."""
+        """
+        Writes an .npy array atomically so multi-worker loaders never read partial files.
+        Skips the write when the disk is nearly full: a slower epoch beats a crashed run.
+        """
+        reserve_gb = CACHE_MIN_FREE_GB
+        if target_path.parent.name == "short":
+            reserve_gb += CACHE_LONG_RESERVE_GB
+        if shutil.disk_usage(target_path.parent).free < reserve_gb * 1e9 + arr.nbytes:
+            return
         tmp_path = target_path.with_name(f"{target_path.stem}.{os.getpid()}.tmp.npy")
         np.save(tmp_path, arr)
         os.replace(tmp_path, target_path)
 
     def _read_short_raw(self, short_path: Path) -> np.ndarray:
-        """Reads short-exposure Bayer sensor array, loading from SSD cache when available."""
+        """
+        Returns the short-exposure Bayer frame (H, W) uint16. Cached frames are memory-mapped, so
+        only the patch that is later cropped is read from disk.
+        """
         if self.cache_dir is not None:
             cached = self.cache_dir / "short" / f"{short_path.stem}.npy"
             if cached.exists():
-                return np.load(cached).astype(np.float32)
+                return np.load(cached, mmap_mode="r")
 
         try:
             import rawpy
@@ -217,14 +256,17 @@ class SIDSonyDataset(Dataset):
         if self.cache_dir is not None:
             self._atomic_save_npy(self.cache_dir / "short" / f"{short_path.stem}.npy", raw_u16)
 
-        return raw_u16.astype(np.float32)
+        return raw_u16
 
     def _read_long_srgb(self, long_path: Path) -> np.ndarray:
-        """Demosaics long-exposure raw to 8-bit sRGB once and serves subsequent epochs from SSD cache."""
+        """
+        Returns the long-exposure frame as sRGB (H, W, 3) uint8: demosaiced once, then
+        memory-mapped from the SSD cache in later epochs.
+        """
         if self.cache_dir is not None:
             cached = self.cache_dir / "long" / f"{long_path.stem}.npy"
             if cached.exists():
-                return np.load(cached).astype(np.float32) / 255.0
+                return np.load(cached, mmap_mode="r")
 
         try:
             import rawpy
@@ -244,14 +286,14 @@ class SIDSonyDataset(Dataset):
         if self.cache_dir is not None:
             self._atomic_save_npy(self.cache_dir / "long" / f"{long_path.stem}.npy", gt_u8)
 
-        return gt_u8.astype(np.float32) / 255.0
+        return gt_u8
 
     def __getitem__(self, idx: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         short_path, long_path, short_exp, long_exp = self.file_pairs[idx]
         ratio = long_exp / max(short_exp, 1e-4)
 
-        raw_visible = self._read_short_raw(short_path)  # (H, W) float32
-        gt_rgb = self._read_long_srgb(long_path)        # (H, W, 3) float32 in [0, 1]
+        raw_visible = self._read_short_raw(short_path)  # (H, W) uint16
+        gt_rgb = self._read_long_srgb(long_path)        # (H, W, 3) uint8
 
         h, w = raw_visible.shape
         p = self.patch_size
@@ -266,8 +308,9 @@ class SIDSonyDataset(Dataset):
             top = ((h - p) // 4) * 2
             left = ((w - p) // 4) * 2
 
-        raw_patch = raw_visible[top : top + p, left : left + p]
-        gt_patch = gt_rgb[top : top + p, left : left + p, :]
+        # Convert to float only after cropping: a 512 patch is ~2% of the 12 MP frame.
+        raw_patch = raw_visible[top : top + p, left : left + p].astype(np.float32)
+        gt_patch = gt_rgb[top : top + p, left : left + p, :].astype(np.float32) / 255.0
 
         # 4. Pack Bayer (p, p) -> (p/2, p/2, 4)
         packed_bayer = pack_raw_bayer_np(
