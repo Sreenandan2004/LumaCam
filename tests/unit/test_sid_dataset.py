@@ -19,7 +19,7 @@ from unittest import mock
 import torch
 
 from model.datasets.raw_processing import AMPLIFIED_INPUT_CEILING, apply_exposure_amplification
-from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset, _parse_exposure_time
+from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset, _parse_exposure_time, spread_pairs
 
 # (short, long) filename pairs: two train scenes, one test scene, one val scene
 _PAIRS = [
@@ -94,6 +94,14 @@ class TestOfficialSplit(_FakeSonyTree):
         """Pointing data_root at the parent of 'Sony/' finds nothing and must raise, not train on 0 pairs."""
         with self.assertRaises(ValueError):
             SIDSonyDataset(self.root, split="train")
+
+
+class TestSpreadPairs(unittest.TestCase):
+    def test_samples_cover_the_whole_list(self):
+        self.assertEqual(spread_pairs(list(range(100)), 4), [0, 25, 50, 75])
+
+    def test_asking_for_more_than_available_returns_all_once(self):
+        self.assertEqual(spread_pairs([1, 2, 3], 10), [1, 2, 3])
 
 
 class TestExposureParsing(unittest.TestCase):

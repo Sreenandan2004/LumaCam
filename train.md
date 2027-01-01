@@ -171,11 +171,14 @@ python model/evaluate.py \
   --checkpoint checkpoints/lumacam_best.pt \
   --data-root data/Sony \
   --split test \
-  --samples 20 \
+  --samples 0 \
+  --lpips \
   --onnx-fp32 edge_opt/models/lumacam_generator.onnx \
   --onnx-int8 edge_opt/models/lumacam_generator_int8.onnx \
   --output-dir results
 ```
+`--samples 0` evaluates the whole test split, minus the three scenes the SID authors list as misaligned. A smaller number is spread evenly over the scenes.
+
 Check `results/benchmark_report.md` and `results/benchmark_summary.json` to verify:
 - Validation / Test PSNR reaches target ($\ge 28.0\text{ dB}$).
 - INT8 quantization degradation `quantization_delta_psnr_db` is small ($< 0.5\text{ dB}$ drop vs FP32).

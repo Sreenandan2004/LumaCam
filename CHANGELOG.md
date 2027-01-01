@@ -11,6 +11,23 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Fix — Benchmark uses the whole test split and standard SSIM; calibration covers all scenes (Lakshmi)
+
+- **What / Why:**
+  - `evaluate.py --samples 20` took the first 20 sorted pairs, which cover only 2 of the SID test scenes (10003, 10006). Samples are
+    now spread evenly, and `--samples 0` uses the whole split. INT8 calibration had the same problem and the same fix.
+  - Scenes 10034, 10045 and 10172 are excluded, because the SID authors list them as misaligned.
+  - `calculate_ssim` used whole-image mean and variance, which is not comparable with the published 0.787. It now uses
+    standard 11×11 Gaussian-window SSIM from `torchmetrics` (already a requirement).
+  - Added `--lpips` (a Workstream 1 metric that was missing) and `--cache-dir`.
+- **Files:** `model/evaluate.py`, `model/datasets/sid_dataset.py` (`spread_pairs`, `SID_MISALIGNED_SCENES`),
+  `edge_opt/quantize_int8.py`, `notebooks/train_lumacam_kaggle.ipynb`, `train.md`, `tests/unit/test_evaluate.py`,
+  `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit` → 77 passed, 4 skipped (the skipped tests need local ONNX files). Rehearsed on CPU
+  with tiny fake data: notebook cells 1–5 (train, stop, resume) and export → INT8 → `evaluate.py --samples 0`.
+  Not yet run on real SID data. `--lpips` was tested only with a stand-in function.
+- **Impact / Follow-ups:** SSIM values from before this change are not comparable and must be re-measured for the report.
+
 ### Fix — Kaggle notebook fails fast and keeps the best model across sessions (Lakshmi)
 
 - **What / Why:** Problems found while checking `train.md` against the code before the 150-epoch run:

@@ -50,6 +50,18 @@ CACHE_MIN_FREE_GB = 2.0
 # Long frames come first because demosaicing them is the slow step; unpacking a short one is cheap.
 CACHE_LONG_RESERVE_GB = 10.0
 
+# Test scenes whose short/long frames are misaligned; the SID authors say to drop them from metrics.
+SID_MISALIGNED_SCENES = ("10034", "10045", "10172")
+
+
+def spread_pairs(pairs: list, count: int) -> list:
+    """
+    Picks `count` evenly spaced items. Pairs are sorted by scene with ~12 each, so taking the
+    first N would cover only one or two scenes.
+    """
+    count = min(count, len(pairs))
+    return [pairs[i * len(pairs) // count] for i in range(count)]
+
 
 def _parse_exposure_time(filename: str) -> float:
     """
