@@ -34,7 +34,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset
+from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset, spread_pairs
 
 DEFAULT_INPUT_MODEL = PROJECT_ROOT / "edge_opt" / "models" / "lumacam_generator.onnx"
 DEFAULT_OUTPUT_MODEL = PROJECT_ROOT / "edge_opt" / "models" / "lumacam_generator_int8.onnx"
@@ -75,9 +75,9 @@ def extract_calibration_samples(
             data_root=data_root,
             patch_size=patch_size,
             is_train=False,
-            max_samples=num_samples,
             split=split,
         )
+        dataset.file_pairs = spread_pairs(dataset.file_pairs, num_samples)
         source_label = f"SIDSonyDataset (split={split})"
     else:
         dataset = DummySIDDataset(num_samples=num_samples, patch_size=patch_size, seed=2026)

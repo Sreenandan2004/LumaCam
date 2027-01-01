@@ -12,12 +12,14 @@ Pair discovery never opens the raw files, so empty placeholder .ARW files are su
 
 import tempfile
 import unittest
+from collections import namedtuple
 from pathlib import Path
+from unittest import mock
 
 import torch
 
 from model.datasets.raw_processing import AMPLIFIED_INPUT_CEILING, apply_exposure_amplification
-from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset, _parse_exposure_time
+from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset, _parse_exposure_time, spread_pairs
 
 # (short, long) filename pairs: two train scenes, one test scene, one val scene
 _PAIRS = [
@@ -94,6 +96,14 @@ class TestOfficialSplit(_FakeSonyTree):
             SIDSonyDataset(self.root, split="train")
 
 
+class TestSpreadPairs(unittest.TestCase):
+    def test_samples_cover_the_whole_list(self):
+        self.assertEqual(spread_pairs(list(range(100)), 4), [0, 25, 50, 75])
+
+    def test_asking_for_more_than_available_returns_all_once(self):
+        self.assertEqual(spread_pairs([1, 2, 3], 10), [1, 2, 3])
+
+
 class TestExposureParsing(unittest.TestCase):
     def test_parses_fractional_and_integer_exposures(self):
         self.assertEqual(_parse_exposure_time("00001_00_0.1s.ARW"), 0.1)
@@ -140,6 +150,44 @@ class TestDiskCache(_FakeSonyTree):
         self.assertEqual(bayer_in.shape, (4, 32, 32))
         self.assertEqual(target_rgb.shape, (3, 64, 64))
         self.assertAlmostEqual(float(alpha.item()), 100.0, places=4)
+
+    def test_cached_patch_values_match_source_frame(self):
+        """Cropping before the float conversion must return exactly the centre patch."""
+        import numpy as np
+
+        cache_dir = self.root / "sid_cache"
+        dataset = SIDSonyDataset(self.sony, split="train", patch_size=64, is_train=False, cache_dir=cache_dir)
+        short_p, long_p, _, _ = dataset.file_pairs[0]
+        rng = np.random.default_rng(0)
+        short = rng.integers(512, 700, (128, 128), dtype=np.uint16)
+        long = rng.integers(0, 256, (128, 128, 3), dtype=np.uint8)
+        np.save(cache_dir / "short" / f"{short_p.stem}.npy", short)
+        np.save(cache_dir / "long" / f"{long_p.stem}.npy", long)
+
+        self.assertIsInstance(dataset._read_short_raw(short_p), np.memmap)  # not read whole
+        self.assertIsInstance(dataset._read_long_srgb(long_p), np.memmap)
+        bayer_in, target_rgb, _ = dataset[0]
+        expected_red = np.minimum((short[32:96:2, 32:96:2] - 512.0) / (16383.0 - 512.0) * 100.0, 1.0)
+        np.testing.assert_allclose(bayer_in[0].numpy(), expected_red, rtol=1e-5)
+        np.testing.assert_allclose(
+            target_rgb.numpy(), long[32:96, 32:96].transpose(2, 0, 1) / 255.0, rtol=1e-5
+        )
+
+    def test_low_disk_space_keeps_long_frames_and_skips_short(self):
+        """A full disk must slow training down, not crash it."""
+        import numpy as np
+
+        cache_dir = self.root / "sid_cache"
+        dataset = SIDSonyDataset(self.sony, split="train", cache_dir=cache_dir)
+        short_npy, long_npy = cache_dir / "short" / "a.npy", cache_dir / "long" / "a.npy"
+        usage = namedtuple("usage", "total used free")
+        frame = np.zeros((4, 4), dtype=np.uint8)
+
+        for free_gb, short_cached, long_cached in ((1, False, False), (5, False, True), (50, True, True)):
+            with mock.patch("shutil.disk_usage", return_value=usage(0, 0, free_gb * 1e9)):
+                dataset._atomic_save_npy(short_npy, frame)
+                dataset._atomic_save_npy(long_npy, frame)
+            self.assertEqual((short_npy.exists(), long_npy.exists()), (short_cached, long_cached), free_gb)
 
 
 if __name__ == "__main__":
