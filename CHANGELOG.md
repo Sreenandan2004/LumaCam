@@ -11,6 +11,18 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Fix — INT8 model keeps its first encoder block in FP32 (Lakshmi)
+
+- **What / Why:** On the 562-pair SID test benchmark, INT8 lost 1.48 dB (28.15 → 26.67 dB) against our limit of 0.5 dB. Low-light
+  input sits in the lowest few percent of `[0, 1]`, so 8-bit steps in the first block round the signal away. `enc1` now stays in
+  FP32; everything else is still INT8. Quantization raises if no `/enc1/` node exists, so a rename cannot silently undo this.
+  Per-channel weights, FP32 FiLM, FP32 attention gates and an FP32 head were also tried and did not fix the loss.
+  Merge fifth, after `feature/dataset-scene-pairing`.
+- **Files:** `edge_opt/quantize_int8.py`, `tests/unit/test_quantize_int8.py`, `CHANGELOG.md`.
+- **Verification:** 10 SID `val` patches, calibrated on 10 others: FP32 25.73 dB, old INT8 25.40 dB, new INT8 25.67 dB;
+  7.94 → 7.97 MB. Both new checks fail on the old code. `tests/unit` passes. The full test-split benchmark is still to be re-run.
+- **Impact / Follow-ups:** Re-quantize any existing INT8 file. ONNX input/output contract is unchanged.
+
 ### Fix — SID loader was dropping 85% of the dataset (Lakshmi)
 
 - **What / Why:** Found by a 3-epoch Kaggle trial, which reported 280 training pairs instead of 1,865. SID has up to ten or more

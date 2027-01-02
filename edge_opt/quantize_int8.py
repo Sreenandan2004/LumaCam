@@ -40,6 +40,10 @@ DEFAULT_INPUT_MODEL = PROJECT_ROOT / "edge_opt" / "models" / "lumacam_generator.
 DEFAULT_OUTPUT_MODEL = PROJECT_ROOT / "edge_opt" / "models" / "lumacam_generator_int8.onnx"
 DEFAULT_CALIBRATION_DIR = PROJECT_ROOT / "edge_opt" / "calibration_samples"
 
+# Kept in FP32: low-light signal sits in the lowest few percent of [0, 1], so 8-bit steps at the
+# input round it away. Quantizing this block caused most of the INT8 PSNR loss.
+FLOAT_BLOCK = "/enc1/"
+
 
 def extract_calibration_samples(
     output_dir: Path = DEFAULT_CALIBRATION_DIR,
@@ -252,6 +256,10 @@ def quantize_lumacam_onnx(
             num_samples=num_calibration_samples,
             calibration_dir=calibration_dir,
         )
+        graph = onnx.load(str(input_model_path)).graph
+        float_nodes = [node.name for node in graph.node if FLOAT_BLOCK in node.name]
+        if not float_nodes:
+            raise ValueError(f"No '{FLOAT_BLOCK}' nodes in {input_model_path}; was the generator renamed?")
         quantize_static(
             model_input=str(input_model_path),
             model_output=str(output_model_path),
@@ -260,6 +268,7 @@ def quantize_lumacam_onnx(
             activation_type=QuantType.QInt8,
             weight_type=QuantType.QInt8,
             calibrate_method=CalibrationMethod.MinMax,
+            nodes_to_exclude=float_nodes,
         )
     else:
         print("[Quantization] Mode: Dynamic INT8 PTQ (Weights to QInt8)...")

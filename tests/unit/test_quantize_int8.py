@@ -10,6 +10,8 @@ Verifies:
 from pathlib import Path
 import pytest
 import numpy as np
+import onnx
+from onnx import TensorProto, helper
 
 from edge_opt.quantize_int8 import (
     SIDCalibrationDataReader,
@@ -94,3 +96,22 @@ class TestQuantizationExecution:
         assert res["audit"]["samples_audited"] == 2
         assert res["audit"]["agreement_psnr_db"] > 0.0
         assert res["audit"]["int8_cpu_ms"] > 0.0
+
+        # The dark input must reach the network unrounded: enc1 reads it in FP32, later blocks are INT8
+        nodes = {node.name: node for node in onnx.load(str(out_int8)).graph.node}
+        enc1_convs = [n for name, n in nodes.items() if "/enc1/" in name and n.op_type == "Conv"]
+        enc2_convs = [n for name, n in nodes.items() if "/enc2/" in name and n.op_type == "Conv"]
+        assert enc1_convs and enc2_convs
+        assert "input_bayer" in enc1_convs[0].input
+        assert not any("quantized" in i.lower() for n in enc1_convs for i in n.input)
+        assert all("DequantizeLinear_Output" in n.input[1] for n in enc2_convs)
+
+    def test_renamed_first_block_fails_loudly(self, tmp_path):
+        value = lambda name: helper.make_tensor_value_info(name, TensorProto.FLOAT, [1])
+        graph = helper.make_graph(
+            [helper.make_node("Relu", ["x"], ["y"], name="/other/Relu")], "g", [value("x")], [value("y")]
+        )
+        model_path = tmp_path / "renamed.onnx"
+        onnx.save(helper.make_model(graph), str(model_path))
+        with pytest.raises(ValueError, match="/enc1/"):
+            quantize_lumacam_onnx(model_path, tmp_path / "out.onnx", num_calibration_samples=1)
