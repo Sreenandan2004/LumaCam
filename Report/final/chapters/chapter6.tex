@@ -1,0 +1,45 @@
+\chapter{CONCLUSION AND FUTURE WORK}
+
+\section{Conclusion}
+LumaCam takes a RAW low-light frame and produces a clean sRGB photograph with a single pass of an exposure-conditioned Attention U-Net. On 562 test pairs of the SID Sony dataset the network reached 28.15~dB PSNR and 0.770 SSIM. The quantized version reached 27.90~dB at 8.63~MB, 72\% smaller than the original.
+
+Three findings shaped the final system:
+\begin{itemize}
+    \item \textbf{The adversarial loss did not help in our setting.} It improved LPIPS, but lowered PSNR by 1.80~dB and introduced false colours.
+    \item \textbf{Most of the quantization loss came from the activations.} Keeping the high-resolution layers in floating point recovered most of it at little cost in size.
+    \item \textbf{A network trained on dark frames can process brighter ones} when the input gain and the conditioning value are set separately.
+\end{itemize}
+
+\section{Limitations}
+\begin{itemize}
+    \item The application has not yet been measured on a phone.
+    \item The network was trained on one camera. Noise and colours differ on a phone sensor.
+    \item Quality was measured on central crops of photographs.
+    \item Fine texture is smoother than in the references, as the LPIPS value shows.
+    \item We did not train versions without the attention gates or FiLM, so their separate contributions are unknown.
+    \item The live preview is not enhanced, and the network is too slow on a CPU for video.
+\end{itemize}
+
+\section{Future Work}
+\begin{itemize}
+    \item Measure speed, memory use and image quality on the Pixel~7.
+    \item Fine-tune the network with RAW frames from a phone.
+    \item Verify the output and speed of hardware acceleration on the phone.
+    \item Test lower adversarial weights and a perceptual loss to recover texture without false colours.
+    \item Train versions without attention gates and without FiLM to measure the effect of each.
+\end{itemize}
+
+\section{Team Responsibilities}
+\begin{table}[h]
+\centering
+\caption{Main areas of responsibility}
+\label{tab:team}
+\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\textbf{Member} & \textbf{Main areas} \\ \midrule
+Sreelakshmi A & Dataset loading, ONNX export, colour step, evaluation, cloud training runs, final quantization recipe, RAW capture with the network \\
+Sreenandan S & Network architecture, loss functions, training loop, first quantization pipeline, integration \\
+Sreeveni R & Flutter interface and mobile application \\ \bottomrule
+\end{tabularx}
+\end{table}

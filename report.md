@@ -1,3 +1,6 @@
+> ⚠️ **Outdated numbers.** This document still contains planned or published figures (for example 28.88 dB, 24.8 ms, 7.94 MB)
+> that we have no measurement record for. Use the final report, [`Report/final/`](Report/final/), instead.
+
 # LumaCam: Edge-Native Adaptive Low-Light Computational Photography
 ### Capstone Project Technical Report
 > **Academic Institution**: SCT College of Engineering (SCTCE), Thiruvananthapuram  

@@ -110,7 +110,7 @@ LumaCam/
 │   ├── train_lumacam_kaggle.ipynb          # Kaggle Cloud training & resume notebook
 │   └── train_lumacam_colab.ipynb           # Google Colab T4 notebook with Google Drive checkpoint persistence
 ├── project_presentation/                   # Presentation deck script, demo guide & 300 DPI figures
-├── Report/                                 # Phase 1 academic report, LaTeX source & LumaCam_phase1.zip
+├── Report/                                 # Final report (final/), Phase 1 report & LaTeX source
 ├── scripts/                                # Presentation and showcase asset generation scripts
 └── tests/unit/                             # Automated PyTorch, ONNX, PTQ, and color science tests
 ```
@@ -127,10 +127,10 @@ See [`Progress.md`](Progress.md) and [`CHANGELOG.md`](CHANGELOG.md) for the deta
 | Attention U-Net GAN & FiLM | ✅ Implemented | 4-stage encoder-decoder with Spatial Attention Gates, zero-init FiLM conditioning, and `PixelShuffle(2)`. |
 | PatchGAN & Composite Loss | ✅ Implemented | $70 \times 70$ Markovian PatchGAN paired with $L_1 + \text{MS-SSIM} + \mathcal{L}_{cGAN}$ and Kaggle resume trainer. |
 | Color Science Pipeline | ✅ Implemented | Linear-light Gray-World AWB, IEC sRGB encode/decode, hue-preserving saturation scaling. |
-| ONNX Export & INT8 PTQ | ✅ Implemented | Opset 17 FP32 export (`32.67 MB`) & static INT8 quantization (`8.33 MB`, 74.5% compression). |
+| ONNX Export & INT8 PTQ | ✅ Implemented | Opset 17 FP32 export (31.16 MB) and mixed-precision INT8 (8.63 MB), 0.24 dB PSNR loss on the SID test split. |
 | Streamlit Interactive Demo | ✅ Implemented | 4-way pipeline dashboard with Flagship Dual-Domain ISP, post-ISP denoising, and XAI attention maps. |
-| GCam UI & Android Camera2 App | ✅ Camera2 + Kotlin ISP | Live `SurfaceTexture` feed, adaptive AE, Lucky Imaging burst, MediaStore save (`LiteRT`/`RAW_SENSOR` on-device AI integration pending for Phase 2). |
-| Full 200-Epoch Retrain & Real Pixel Benchmarks | 🔄 Phase 2 Target | Current bundled checkpoint is Epoch 5 (`20.79 dB` val PSNR); full Kaggle convergence & Pixel 7 delegate profiling remain. |
+| GCam UI & Android Camera2 App | 🔄 Phone test pending | NIGHT SIGHT and PRO take a RAW photo and run the INT8 model on it (ONNX Runtime, CPU); BURST uses a multi-frame filter. Builds and passes its tests; not yet run on a phone. |
+| Final Training & Benchmark | ✅ Complete | 100 epochs without GAN: **28.15 dB PSNR, 0.770 SSIM** on 562 SID test pairs (INT8: 27.90 dB). See the [final report](Report/final/LumaCam_Final_Report.pdf). Pixel 7 speed is not yet measured. |
 
 ---
 
@@ -150,7 +150,7 @@ cd LumaCam
 # Install Python dependencies
 pip install -r requirements.txt
 
-# Run all 71 automated Python unit tests
+# Run the Python unit tests
 python -m pytest tests/unit -v
 
 # Launch the interactive Streamlit demo

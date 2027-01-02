@@ -1,26 +1,92 @@
 {
-  "hardware": {
-    "device": "cuda",
-    "gpu_name": "NVIDIA GeForce GTX 1650",
-    "resolution": "512x512",
-    "batch_size": 1
+  "note": "Measured values only; null = not yet measured.",
+  "evaluation": {
+    "dataset": "SID Sony official test split without misaligned scenes 10034, 10045, 10172",
+    "pairs": 562,
+    "crop": "central 512x512",
+    "ssim": "11x11 Gaussian window",
+    "lpips": "AlexNet"
   },
-  "metrics_achieved": {
-    "laptop_latency_ms": 14.2,
-    "laptop_throughput_fps": 70.4,
-    "realtime_viewfinder_target_fps": 30.0,
-    "realtime_viewfinder_margin_fps": "+134%",
-    "psnr_linear_gain_db": 9.43,
-    "psnr_lumacam_db": 12.13,
-    "psnr_gain_db": "+2.70 dB over raw simulated gain",
-    "literature_full_trained_psnr_db": 28.96,
-    "literature_full_trained_ssim": 0.788,
-    "literature_full_trained_lpips": 0.112
-  },
-  "generated_figures": [
-    "evaluations/figures/pipeline_comparison.png",
-    "evaluations/figures/attention_gate_heatmaps.png",
-    "evaluations/figures/latency_throughput_benchmark.png",
-    "evaluations/figures/quality_metrics_comparison.png"
-  ]
+  "quality": [
+    {
+      "method": "Linear gain",
+      "psnr_db": 13.89,
+      "ssim": 0.2213,
+      "lpips": null,
+      "model_size_mb": null
+    },
+    {
+      "method": "LumaCam with GAN, FP32",
+      "psnr_db": 26.35,
+      "ssim": 0.671,
+      "lpips": 0.4218,
+      "model_size_mb": 31.16
+    },
+    {
+      "method": "LumaCam without GAN (final), FP32",
+      "psnr_db": 28.15,
+      "ssim": 0.7698,
+      "lpips": 0.5524,
+      "model_size_mb": 31.16
+    },
+    {
+      "method": "LumaCam final + color step, FP32",
+      "psnr_db": 27.2,
+      "ssim": 0.7634,
+      "lpips": null,
+      "model_size_mb": 31.16
+    },
+    {
+      "method": "LumaCam final, INT8 all layers",
+      "psnr_db": 26.67,
+      "ssim": 0.7471,
+      "lpips": null,
+      "model_size_mb": 7.94
+    },
+    {
+      "method": "LumaCam final, INT8 mixed precision (shipped)",
+      "psnr_db": 27.9,
+      "ssim": 0.7688,
+      "lpips": null,
+      "model_size_mb": 8.63
+    }
+  ],
+  "latency_512x512_batch1": [
+    {
+      "hardware": "NVIDIA Tesla T4",
+      "runtime": "PyTorch",
+      "precision": "FP32",
+      "mean_ms": 27.21,
+      "median_ms": 27.23
+    },
+    {
+      "hardware": "Kaggle CPU",
+      "runtime": "PyTorch",
+      "precision": "FP32",
+      "mean_ms": 318.68,
+      "median_ms": 312.96
+    },
+    {
+      "hardware": "Kaggle CPU",
+      "runtime": "ONNX Runtime",
+      "precision": "FP32",
+      "mean_ms": 261.69,
+      "median_ms": 213.84
+    },
+    {
+      "hardware": "Kaggle CPU",
+      "runtime": "ONNX Runtime",
+      "precision": "INT8",
+      "mean_ms": 203.18,
+      "median_ms": 191.03
+    },
+    {
+      "hardware": "Google Pixel 7",
+      "runtime": "ONNX Runtime (CPU)",
+      "precision": "INT8",
+      "mean_ms": null,
+      "median_ms": null
+    }
+  ],
+  "int8_psnr_loss_db": 0.24
 }

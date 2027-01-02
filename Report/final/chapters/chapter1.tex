@@ -1,0 +1,54 @@
+\chapter{INTRODUCTION}
+
+\section{Background}
+Smartphone cameras perform well in daylight but struggle in the dark. A camera can gather more light only by opening the aperture, lengthening the exposure or combining several frames. A phone has a fixed small aperture, and a long handheld exposure is blurred by hand movement. The remaining option is to amplify the little light that was captured, which also amplifies the noise.
+
+\textbf{Computational photography} addresses this by computing a better image from the sensor data. This project applies a neural network to that task and carries the result through to an Android camera application.
+
+\section{Why Low-Light Images Are Noisy}
+\label{sec:noise}
+A sensor value can be modelled as an amplified photon count with an added electronic error:
+\begin{equation}
+I(p) = g \cdot N_{photon}(p) + N_{read}(p)
+\label{eq:noise_model}
+\end{equation}
+where $g$ is the gain, $N_{photon} \sim \mathcal{P}(\lambda)$ is the photon count and $N_{read} \sim \mathcal{N}(0, \sigma_r^2)$ is the read noise.
+
+Photons arrive at random and follow a Poisson distribution, whose variance equals its mean $\lambda$. Ignoring read noise, the signal-to-noise ratio is
+\begin{equation}
+\text{SNR} = \frac{\lambda}{\sqrt{\lambda}} = \sqrt{\lambda}
+\label{eq:snr}
+\end{equation}
+With $\lambda = 10{,}000$ photons the SNR is 100 (40~dB). With $\lambda = 4$ it is only 2 (6~dB), so the noise is half as large as the signal. Read noise makes this worse. Amplification multiplies signal and noise alike, so it cannot improve the SNR.
+
+\section{Limits of the Conventional Pipeline}
+A camera's Image Signal Processor (ISP) converts RAW data to a viewable image by subtracting the black level, demosaicing, balancing colours, denoising, adjusting tones and compressing. This order causes difficulties in low light:
+\begin{itemize}
+    \item \textbf{Demosaicing spreads noise.} Each pixel records only red, green or blue. The missing colours are interpolated from neighbouring pixels, so noise in one pixel leaks into others and appears as coloured blotches.
+    \item \textbf{Shadow detail is lost.} A 14-bit RAW file holds 16,384 levels, while an 8-bit image holds 256. Faint differences in the shadows are rounded away.
+    \item \textbf{Denoising removes texture.} A filter cannot always tell weak texture from noise, so strong denoising makes surfaces look waxy.
+\end{itemize}
+A network that works on RAW data sees the signal before any of these losses. This is the approach introduced by Chen et al.~\cite{chen2018learning} and followed here.
+
+\section{Problem Statement}
+Given one underexposed RAW frame and a chosen brightness, produce a clean, correctly coloured sRGB photograph using a model small enough to be installed in an Android application.
+
+\section{Objectives}
+\begin{enumerate}
+    \item Build and train a RAW-to-sRGB network that receives the exposure ratio as an input.
+    \item Reach a PSNR of at least 28~dB on the SID Sony test split.
+    \item Quantize the network to 8-bit integers with a loss below 0.5~dB.
+    \item Run the quantized network inside an Android camera application.
+    \item Measure every result with a repeatable procedure.
+\end{enumerate}
+
+\section{Contributions}
+\begin{itemize}
+    \item A complete RAW pipeline covering training, evaluation, quantization and the mobile application.
+    \item A controlled comparison of the same network trained with and without an adversarial loss, which led us to drop the adversarial loss.
+    \item An analysis of where the quantization loss arises, and a mixed-precision recipe that reduces it from 1.48~dB to 0.24~dB.
+    \item A gain rule that lets a network trained on very dark frames also process the brighter frames of a phone.
+\end{itemize}
+
+\section{Organization of the Report}
+Chapter 2 reviews related work. Chapter 3 presents the design and Chapter 4 the implementation. Chapter 5 reports and discusses the results. Chapter 6 concludes with the limitations and future work.

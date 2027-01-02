@@ -1,0 +1,177 @@
+\chapter{RESULTS AND DISCUSSION}
+\label{ch:results}
+
+\section{Evaluation Method}
+All quality results use the 562 test pairs of Table~\ref{tab:dataset}. Each image is the central $512 \times 512$ crop of a photograph. We report three measures:
+\begin{itemize}
+    \item \textbf{PSNR}, in dB, measures pixel error. Higher is better.
+    \item \textbf{SSIM} compares local structure using an $11 \times 11$ Gaussian window. Higher is better.
+    \item \textbf{LPIPS}~\cite{zhang2018unreasonable} compares deep features and relates to perceived similarity. Lower is better.
+\end{itemize}
+The ``linear gain'' baseline multiplies the RAW data by $\alpha$ and averages the four channels into a grey image. It has no colour or tone processing, so it shows the starting point and does not represent a finished camera pipeline.
+
+\section{Training Behaviour}
+Figure~\ref{fig:curves} shows the validation results during training. Without the adversarial loss, the best model came at epoch 100 with 26.31~dB. With it, the best came at epoch 95 with 24.45~dB, and progress was less steady. Both curves were nearly flat by the end, when the learning rate was close to its minimum.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/training_curves.pdf}
+\caption{Validation PSNR and MS-SSIM over 100 epochs. Dots mark the models that were kept.}
+\label{fig:curves}
+\end{figure}
+
+Validation and test scores come from different scenes, so they should not be compared with each other.
+
+\section{Image Quality}
+Table~\ref{tab:quality} gives the main results.
+
+\begin{table}[h]
+\centering
+\caption{Quality on the 562 SID Sony test pairs (mean $\pm$ standard deviation for PSNR)}
+\label{tab:quality}
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Method} & \textbf{PSNR (dB)} $\uparrow$ & \textbf{SSIM} $\uparrow$ & \textbf{LPIPS} $\downarrow$ \\ \midrule
+Linear gain & 13.89 & 0.221 & not measured \\
+LumaCam with GAN & $26.35 \pm 3.64$ & 0.671 & \textbf{0.422} \\
+\textbf{LumaCam without GAN (final)} & $\mathbf{28.15 \pm 4.08}$ & \textbf{0.770} & 0.552 \\
+Final model with colour step & $27.20 \pm 3.53$ & 0.763 & not measured \\ \bottomrule
+\end{tabular}
+\end{table}
+
+The final model meets the 28~dB objective. Its standard deviation of 4.08~dB shows that quality varies considerably between scenes.
+
+The colour step lowers PSNR by 0.95~dB. This is expected: the SID references already contain the correct Sony colours, so any change moves the image away from them. The step is intended for other sensors, where no reference exists.
+
+\subsection{Effect of the Adversarial Loss}
+The adversarial loss lowered PSNR by 1.80~dB and SSIM by 0.099, but improved LPIPS by 0.131. The two kinds of measure therefore disagree, and we also compared the images. In Figure~\ref{fig:visual}, the GAN model has slightly stronger local contrast, but it adds false colours, such as the green background in scene 10003. The model without the GAN is smoother and closer to the reference. For a camera, false colour is the more serious error, so we chose the model without the GAN.
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=\textwidth]{figures/visual_comparison.jpg}
+\caption{Test scenes processed by both models, with the PSNR of each image. The ratio after the scene number is the exposure ratio $\alpha$.}
+\label{fig:visual}
+\end{figure}
+
+This differs from the base paper~\cite{thesia2026bridging}, where the adversarial loss improved all measures. The training setups also differ: the authors trained for 500 epochs with a learning rate of $2 \times 10^{-5}$, while we trained for 100 epochs at $10^{-4}$ with other loss weights. Our result applies to our settings and does not show that adversarial training is unhelpful in general.
+
+\subsection{Comparison with Published Work}
+Chen et al.~\cite{chen2018learning} report 28.88~dB and 0.787, and the base paper reports 28.96~dB and 0.788. Our 28.15~dB and 0.770 are slightly lower. The comparison is approximate because we measured central crops and excluded the misaligned scenes. Our LPIPS of 0.552 is far from the 0.112 of the base paper, which suggests that our images lack fine texture, although the evaluation settings may also differ.
+
+\section{Attention Maps}
+Figure~\ref{fig:attention} shows the weights of the four attention gates for one image. The gate at the highest resolution passes most of the signal, with weights mostly above 0.85. The deepest gate passes little, with weights mostly below 0.2. Gates 2 and 3 follow the edges of large shapes.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/attention_maps.jpg}
+\caption{Weights of attention gates 1 to 4 (left to right) for one SID image. Each map has its own colour scale.}
+\label{fig:attention}
+\end{figure}
+
+The maps show that the gates respond to image content. They do not prove that the gates remove noise, which would require training a model without them.
+
+\section{Quantization}
+Table~\ref{tab:quantization} compares the two recipes of Section~\ref{sec:quant_impl}.
+
+\begin{table}[h]
+\centering
+\caption{Quantization results on the 562 test pairs}
+\label{tab:quantization}
+\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Size (MB)} & \textbf{PSNR (dB)} & \textbf{SSIM} & \textbf{PSNR loss (dB)} \\ \midrule
+FP32 ONNX & 31.16 & 28.15 & 0.770 & -- \\
+INT8, all layers & 7.94 & 26.67 & 0.747 & 1.48 \\
+\textbf{INT8, mixed precision (final)} & \textbf{8.63} & \textbf{27.90} & \textbf{0.769} & \textbf{0.24} \\ \bottomrule
+\end{tabular}
+\end{table}
+
+The final model is 72\% smaller than the original and its loss is within the 0.5~dB objective. Table~\ref{tab:recipes} shows the steps that led to this recipe, measured on 60 validation patches.
+
+\begin{table}[h]
+\centering
+\caption{Quantization recipes compared on 60 validation patches}
+\label{tab:recipes}
+\small
+\begin{tabular}{lc}
+\toprule
+\textbf{Recipe} & \textbf{PSNR loss (dB)} \\ \midrule
+All layers INT8 & 0.95 \\
+First encoder stage in FP32 & 0.77 \\
+16-bit activations & 0.011 \\
+\textbf{Two highest-resolution levels in FP32, percentile ranges (final)} & \textbf{0.055} \\ \bottomrule
+\end{tabular}
+\end{table}
+
+Using 16-bit activations gave the smallest loss, which confirms that activation rounding is the main cause. That version took 347~ms on the CPU and was slower than the unquantized model, so we did not use it. The final recipe lost more on the test split (0.24~dB) than on the validation patches (0.055~dB), which shows why a full test measurement was needed.
+
+\section{Speed}
+Table~\ref{tab:speed} gives the time for one $512 \times 512$ image.
+
+\begin{table}[h]
+\centering
+\caption{Time per $512 \times 512$ image, batch size 1}
+\label{tab:speed}
+\small
+\begin{tabular}{llcc}
+\toprule
+\textbf{Hardware} & \textbf{Model} & \textbf{Mean (ms)} & \textbf{Median (ms)} \\ \midrule
+Tesla T4 GPU & PyTorch FP32 & 27.2 & 27.2 \\
+Kaggle cloud CPU & PyTorch FP32 & 318.7 & 313.0 \\
+Kaggle cloud CPU & ONNX FP32 & 261.7 & 213.8 \\
+Kaggle cloud CPU & ONNX INT8 (final) & 203.2 & 191.0 \\
+Google Pixel 7 & ONNX INT8 (final) & \multicolumn{2}{c}{not yet measured} \\ \bottomrule
+\end{tabular}
+\end{table}
+
+On the GPU the network processes about 37 images per second. On the CPU, quantization reduced the median time by 11\%. The CPU times varied considerably between images because the cloud machine is shared. A phone photograph needs about 20 tiles, so processing a photograph on a CPU is expected to take seconds. This is why the network is applied to still photographs and not to the live preview.
+
+\section{Gain Rule}
+\label{sec:gain_results}
+Phone frames are brighter than the SID training frames. To test whether the network can handle this, we gave it the \emph{long} exposures of 24 test scenes without amplification, and compared two conditioning values. Table~\ref{tab:gain} shows the results with the FP32 model, using $1024 \times 1024$ output crops.
+
+\begin{table}[h]
+\centering
+\caption{Dark and bright inputs for 24 test pairs}
+\label{tab:gain}
+\small
+\begin{tabular}{lccc}
+\toprule
+\textbf{Input} & \textbf{Gain} & \textbf{Conditioning} & \textbf{PSNR (dB)} \\ \midrule
+Dark frame, as in training & 100--303 & same as gain & 27.69 \\
+\textbf{Bright frame, lowest trained conditioning} & \textbf{1} & \textbf{100} & \textbf{28.05} \\
+Bright frame, highest trained conditioning & 1 & 300 & 23.23 \\ \bottomrule
+\end{tabular}
+\end{table}
+
+Our rule gives a conditioning value of 100 whenever the gain is 100 or less. With that value, bright frames are restored as well as dark ones. A value of 300 costs 4.8~dB, so the network does use this input. Figure~\ref{fig:frames} shows full frames processed in tiles. We saw no visible joins between the tiles.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/full_frames.jpg}
+\caption{Full SID frames processed in overlapping tiles. Top: dark frames with the training gain. Bottom: bright frames with the gain set by metering (2.8, 3.5 and 1.1).}
+\label{fig:frames}
+\end{figure}
+
+\section{Application}
+\label{sec:app_results}
+The application was built as an Android package containing the final INT8 model. Its four interface tests and five RAW-processing tests pass. At the time of writing it has not been run on a phone, so processing time, memory use and colours on the Pixel~7 remain to be measured.
+
+\section{Status of the Objectives}
+\begin{table}[h]
+\centering
+\caption{Objectives and results}
+\label{tab:objectives}
+\small
+\begin{tabularx}{\textwidth}{Xll}
+\toprule
+\textbf{Objective} & \textbf{Result} & \textbf{Status} \\ \midrule
+Network that receives the exposure ratio & FiLM conditioning in use & Met \\
+PSNR of at least 28~dB & 28.15~dB & Met \\
+INT8 loss below 0.5~dB & 0.24~dB & Met \\
+Network inside an Android application & Built and tested in software & Phone test pending \\
+Repeatable measurements & Scripts and 93 automated tests & Met \\ \bottomrule
+\end{tabularx}
+\end{table}

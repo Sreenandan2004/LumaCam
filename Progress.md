@@ -5,7 +5,7 @@
 > **Development Hardware**: Local NVIDIA GTX 1650 (4GB VRAM) for testing + Google AI Pro / Colab / Kaggle P100 for full training  
 > **Academic Context**: Final Year Capstone Project — Team 21 (SCTCE, Guided by Asst. Prof. Arya Sreedhar)  
 > **Team Members**: Sreelakshmi A (262), Sreenandan S (263), Sreeveni R (264)  
-> **Last Updated**: December 29, 2026 (change history: [`CHANGELOG.md`](CHANGELOG.md))
+> **Last Updated**: January 2, 2027 (change history: [`CHANGELOG.md`](CHANGELOG.md))
 
 ---
 
@@ -116,7 +116,7 @@ flowchart TD
 ```
 
 ### Phase 2 Roadmap (Next Engineering Priorities):
-1. **Full Convergence Training & SID Test Audit:** Scale Kaggle training from Epoch 5 (`20.79 dB` val PSNR) to 150–200+ epochs on the official Sony SID split, extract real low-light calibration patches, and audit FP32 vs INT8 quantization degradation via [`model/evaluate.py`](model/evaluate.py).
-2. **On-Device Neural Inference & RAW_SENSOR Bridge:** 🟡 Added `onnxruntime-android:1.22.0`, `LumaCamOnnxEngine.kt` (NNAPI/CPU + contract validation), `RawBayerPacker.kt` (`[R, G1, B, G2]`, dynamic black/white/CFA), and `getOnnxStatus`/`loadOnnxModel` bridge (2026-12-29). Remaining: wire live `RAW_SENSOR` still capture into `enhanceRaw()` once **OD-1** is settled and converged weights are staged on Pixel 7.
+1. **Full Convergence Training & SID Test Audit:** ✅ Done 2027-01-02. 100 epochs, final model trained without GAN: 28.15 dB / 0.770 SSIM on 562 SID test pairs; INT8 27.90 dB (-0.24 dB), 8.63 MB. Written up in [`Report/final/`](Report/final/).
+2. **On-Device Neural Inference & RAW_SENSOR Bridge:** 🟡 Added `onnxruntime-android:1.22.0`, `LumaCamOnnxEngine.kt` (NNAPI/CPU + contract validation), `RawBayerPacker.kt` (`[R, G1, B, G2]`, dynamic black/white/CFA), and `getOnnxStatus`/`loadOnnxModel` bridge (2026-12-29). RAW still capture now runs the model (`RawPhotoEnhancer.kt`, 2027-01-02). Remaining: test colours and speed on the Pixel 7.
 3. **Mobile UX & Camera Controls Polish:** ✅ Wired `1x`/`2x` zoom (`SCALER_CROP_REGION`), tap-to-focus/AE reticle, manual ISO/shutter controls in `PRO` mode, honest measured telemetry, `uprightAfter.recycle()` bug fix, ISP toggle wiring, and saved-gallery thumbnail navigation (2026-12-29). Remaining: custom launcher icon & release APK signing.
 4. **Contract & Docs Closure:** ✅ Complete (2026-12-29). Created [`docs/base_paper_notes.md`](docs/base_paper_notes.md) and [`docs/phase1_deliverables.md`](docs/phase1_deliverables.md), refreshed [`me.md`](me.md), and signed off all open decisions (`OD-1` to `OD-6`) in [`docs/api_specifications.md` § 7](docs/api_specifications.md).

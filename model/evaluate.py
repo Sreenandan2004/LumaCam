@@ -17,7 +17,7 @@ import time
 import json
 import argparse
 from pathlib import Path
-from typing import Dict, Any, List, Tuple, Optional
+from typing import Callable, Dict, Any, List, Tuple, Optional
 
 # Enable UTF-8 console output on Windows
 if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
@@ -29,6 +29,7 @@ if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
 import torch
 import torch.nn as nn
 import numpy as np
+from torchmetrics.functional.image import structural_similarity_index_measure
 
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -36,7 +37,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from model.networks.generator import ExposureConditionedAttentionUNet
-from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset
+from model.datasets.sid_dataset import (
+    SID_MISALIGNED_SCENES,
+    DummySIDDataset,
+    SIDSonyDataset,
+    spread_pairs,
+)
 from model.postprocess.color_science import apply_color_pipeline
 
 
@@ -52,19 +58,8 @@ def calculate_psnr(pred: torch.Tensor, target: torch.Tensor, max_val: float = 1.
 
 
 def calculate_ssim(pred: torch.Tensor, target: torch.Tensor) -> float:
-    """Computes single-scale SSIM in [0, 1] across RGB channels."""
-    c1 = (0.01) ** 2
-    c2 = (0.03) ** 2
-
-    mu_x = pred.mean()
-    mu_y = target.mean()
-    sigma_x_sq = ((pred - mu_x) ** 2).mean()
-    sigma_y_sq = ((target - mu_y) ** 2).mean()
-    sigma_xy = ((pred - mu_x) * (target - mu_y)).mean()
-
-    ssim_val = ((2 * mu_x * mu_y + c1) * (2 * sigma_xy + c2)) / (
-        (mu_x ** 2 + mu_y ** 2 + c1) * (sigma_x_sq + sigma_y_sq + c2)
-    )
+    """Standard SSIM (11x11 Gaussian window) of (B, 3, H, W) images in [0, 1]."""
+    ssim_val = structural_similarity_index_measure(pred, target, data_range=1.0)
     return float(torch.clamp(ssim_val, 0.0, 1.0).item())
 
 
@@ -137,6 +132,7 @@ def run_benchmarks(
     enable_color_science: bool = True,
     awb_strength: float = 0.5,
     saturation: float = 1.15,
+    lpips_fn: Optional[Callable[[torch.Tensor, torch.Tensor], torch.Tensor]] = None,
 ) -> Dict[str, Any]:
     """
     Evaluates:
@@ -152,6 +148,7 @@ def run_benchmarks(
         "lumacam_ssim": [],
         "lumacam_color_psnr": [],
         "lumacam_color_ssim": [],
+        "lumacam_lpips": [],
         "latencies_ms": [],
     }
 
@@ -206,6 +203,9 @@ def run_benchmarks(
         luma_s = calculate_ssim(enhanced, gt)
         results["lumacam_psnr"].append(luma_p)
         results["lumacam_ssim"].append(luma_s)
+        if lpips_fn is not None:
+            with torch.no_grad():
+                results["lumacam_lpips"].append(float(lpips_fn(enhanced, gt).item()))
 
         # Optional color science
         if enable_color_science:
@@ -318,6 +318,11 @@ def format_tables(
         "throughput_fps": fps,
     }
 
+    lpips_note = ""
+    if results.get("lumacam_lpips"):
+        summary["lumacam_lpips_mean"] = float(np.mean(results["lumacam_lpips"]))
+        lpips_note = f"\n*LumaCam Generator LPIPS (AlexNet, lower is better): {summary['lumacam_lpips_mean']:.4f}*\n"
+
     extra_rows_md = ""
     extra_rows_latex = ""
     if has_color_science and len(results.get("lumacam_color_psnr", [])) > 0:
@@ -376,7 +381,7 @@ def format_tables(
 | **LumaCam Generator** (Attention U-Net GAN) | **{luma_p_mean:.2f} +/- {luma_p_std:.2f}** | **{luma_s_mean:.4f} +/- {luma_s_std:.4f}** | **{lat_mean:.2f} ms** | **{fps:.1f} FPS** |
 {extra_rows_md}
 *Hardware: `{device_name}` (Batch size = 1, Resolution = 512x512)*  
-*Latency Profile: Mean: {lat_mean:.2f}ms | Median: {lat_median:.2f}ms | P95: {lat_p95:.2f}ms*{quant_note}
+*Latency Profile: Mean: {lat_mean:.2f}ms | Median: {lat_median:.2f}ms | P95: {lat_p95:.2f}ms*{quant_note}{lpips_note}
 """
 
     latex_table = f"""% ---------------- LaTeX Table for Capstone Report ----------------
@@ -403,7 +408,9 @@ def main():
     parser.add_argument("--checkpoint", type=str, default="checkpoints/lumacam_best.pt", help="Path to checkpoint")
     parser.add_argument("--data-root", type=str, default=None, help="Path to real Sony SID dataset (optional)")
     parser.add_argument("--split", type=str, default="test", choices=["train", "val", "test"], help="Official SID split")
-    parser.add_argument("--samples", type=int, default=20, help="Number of benchmark test samples")
+    parser.add_argument("--samples", type=int, default=20, help="Benchmark samples, spread evenly over the split (0 = all)")
+    parser.add_argument("--cache-dir", type=str, default=None, help="Optional decoded-frame cache, shared with training")
+    parser.add_argument("--lpips", action="store_true", help="Also report LPIPS (needs the lpips package; downloads AlexNet)")
     parser.add_argument("--device", type=str, default=None, help="Force evaluation device ('cuda' or 'cpu')")
     parser.add_argument("--patch-size", type=int, default=512, help="Patch size for benchmark")
     parser.add_argument("--no-color-science", action="store_true", help="Disable post-processing color science evaluation")
@@ -429,19 +436,31 @@ def main():
             patch_size=args.patch_size,
             is_train=False,
             split=args.split,
+            cache_dir=args.cache_dir,
         )
+        pairs = [p for p in dataset.file_pairs if p[0].name[:5] not in SID_MISALIGNED_SCENES]
+        args.samples = args.samples or len(pairs)
+        dataset.file_pairs = spread_pairs(pairs, args.samples)
     else:
+        args.samples = args.samples or 20
         print("[Dataset] Initializing DummySIDDataset (Synthetic Poisson-Gaussian sensor noise)...")
         dataset = DummySIDDataset(num_samples=args.samples, patch_size=args.patch_size, seed=999)
 
     device_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU"
     has_color_science = not args.no_color_science
+    lpips_fn = None
+    if args.lpips:
+        import lpips
+
+        alex = lpips.LPIPS(net="alex").to(device).eval()
+        lpips_fn = lambda pred, gt: alex(pred, gt, normalize=True)  # normalize: [0, 1] -> [-1, 1]
     results = run_benchmarks(
         generator,
         dataset,
         device,
         num_samples=args.samples,
         enable_color_science=has_color_science,
+        lpips_fn=lpips_fn,
     )
 
     onnx_fp32_metrics = (

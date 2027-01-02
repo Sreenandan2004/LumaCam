@@ -42,6 +42,7 @@ android {
 dependencies {
     // ONNX Runtime Android for on-device QDQ INT8 execution (CPU/XNNPACK + NNAPI).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 kotlin {

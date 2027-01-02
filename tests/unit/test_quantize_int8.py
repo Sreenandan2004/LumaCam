@@ -10,6 +10,8 @@ Verifies:
 from pathlib import Path
 import pytest
 import numpy as np
+import onnx
+from onnx import TensorProto, helper
 
 from edge_opt.quantize_int8 import (
     SIDCalibrationDataReader,
@@ -94,3 +96,21 @@ class TestQuantizationExecution:
         assert res["audit"]["samples_audited"] == 2
         assert res["audit"]["agreement_psnr_db"] > 0.0
         assert res["audit"]["int8_cpu_ms"] > 0.0
+
+        # Faint detail must stay unrounded at high resolution, while the heavy deep blocks are INT8
+        convs = [n for n in onnx.load(str(out_int8)).graph.node if n.op_type == "Conv"]
+        high_res = [n for n in convs if any(b in n.name for b in ("/enc1/", "/enc2/", "/dec1/", "/dec2/", "/head/"))]
+        deep = [n for n in convs if any(b in n.name for b in ("/enc3/", "/enc4/", "/bottleneck/", "/dec4/"))]
+        assert high_res and deep
+        assert not any("DequantizeLinear" in n.input[1] for n in high_res)
+        assert all("DequantizeLinear" in n.input[1] for n in deep)
+
+    def test_renamed_first_block_fails_loudly(self, tmp_path):
+        value = lambda name: helper.make_tensor_value_info(name, TensorProto.FLOAT, [1])
+        graph = helper.make_graph(
+            [helper.make_node("Relu", ["x"], ["y"], name="/other/Relu")], "g", [value("x")], [value("y")]
+        )
+        model_path = tmp_path / "renamed.onnx"
+        onnx.save(helper.make_model(graph), str(model_path))
+        with pytest.raises(ValueError, match="/enc1/"):
+            quantize_lumacam_onnx(model_path, tmp_path / "out.onnx", num_calibration_samples=1)

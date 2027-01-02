@@ -1,3 +1,6 @@
+> ⚠️ **Outdated numbers.** This document still contains planned or published figures (for example 28.88 dB, 24.8 ms, 7.94 MB)
+> that we have no measurement record for. Use the final report, [`Report/final/`](../Report/final/), instead.
+
 # LumaCam Presentation Deck: Slide Contents & Speaker Script
 > **Capstone Project Team 21 — Final Year B.Tech (ECE/CSE), SCTCE**  
 > **Project Title**: *LumaCam: Edge-Native Adaptive Low-Light Computational Photography*  

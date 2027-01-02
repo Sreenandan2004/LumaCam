@@ -1,3 +1,6 @@
+> ⚠️ **Outdated numbers.** This document still contains planned or published figures (for example 28.88 dB, 24.8 ms, 7.94 MB)
+> that we have no measurement record for. Use the final report, [`Report/final/`](../Report/final/), instead.
+
 # LumaCam: Metrics Guide & Teacher Presentation Manual
 > **Capstone Project Team 21 — SCTCE**  
 > **Team Members**: Sreelakshmi A (262), Sreenandan S (263), Sreeveni R (264)  

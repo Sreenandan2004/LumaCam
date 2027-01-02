@@ -1,0 +1,21 @@
+\newpage
+\thispagestyle{empty}
+
+\begin{center}
+\textbf{\Large ABSTRACT}
+\end{center}
+
+\vspace{0.6cm}
+
+\noindent
+Photographs taken in very low light are dominated by noise, because the sensor collects only a few photons per pixel. Brightening such a photograph brightens the noise with it. This project, \textbf{LumaCam}, restores low-light photographs with a neural network that works directly on the RAW sensor data, and runs that network inside an Android camera application.
+
+The network is an Attention U-Net with 8.16 million parameters. It receives the packed Bayer data together with the exposure ratio, which modulates the deepest features through Feature-wise Linear Modulation (FiLM), and produces a full-resolution sRGB image in a single pass. We trained it on the Sony part of the See-in-the-Dark (SID) dataset for 100 epochs on 1,865 image pairs, once with a PatchGAN adversarial loss and once without.
+
+On 562 held-out test pairs, the version without the adversarial loss reached a PSNR of \textbf{28.15~dB} and an SSIM of \textbf{0.770}. The adversarial version scored 26.35~dB and 0.671, and added false colours, although its LPIPS was better (0.422 against 0.552). We therefore chose the version without it. For mobile use the network was quantized to 8-bit integers. Keeping the highest-resolution layers in floating point reduced the quantization loss from 1.48~dB to \textbf{0.24~dB}, while the model file shrank from 31.16~MB to \textbf{8.63~MB}. One $512 \times 512$ image takes 27.2~ms on an NVIDIA Tesla T4 GPU.
+
+The Android application, built with Flutter and Camera2, captures a RAW frame, sets the gain from the brightness of the scene, runs the network on overlapping tiles and joins the results. It has been built and passes its automated tests. Its speed and image quality on a phone have not yet been measured.
+
+\vspace{0.6cm}
+\noindent
+\textbf{Keywords:} \textit{low-light photography, RAW image processing, Attention U-Net, FiLM, post-training quantization, ONNX Runtime, Android Camera2, Flutter.}
