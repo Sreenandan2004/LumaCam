@@ -24,7 +24,7 @@ owner's sign-off go under **Open Decisions**, not into code.
 - **Verification:** 23 recipe runs, calibrated on `train` (one on `val`), scored on 60 `val` patches. Loss against FP32: all-INT8
   0.95 dB, only `enc1` in FP32 0.77 dB, this recipe **0.055 dB** at 8.63 MB. 16-bit activations lost 0.011 dB but ran slower than
   FP32 on CPU (347 ms, against 213–247 ms for FP32 and 191 ms for this recipe). The updated test fails on the previous code.
-  Full test-split result: pending.
+  Full test split (562 pairs): FP32 28.15 dB, INT8 **27.90 dB (-0.24 dB)**, SSIM 0.7698 → 0.7688, 31.16 → 8.63 MB.
 - **Impact / Follow-ups:** Re-quantize any existing INT8 file. ONNX input/output contract is unchanged. An earlier version of this
   branch kept only `enc1` in FP32 and reported 0.05 dB from 10 patches; on the test split it still lost 1.34 dB.
 
