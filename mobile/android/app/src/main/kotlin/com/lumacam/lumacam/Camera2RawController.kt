@@ -29,6 +29,7 @@ import io.flutter.view.TextureRegistry
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 
@@ -63,6 +64,7 @@ class Camera2RawController(
     private var surfaceTextureEntry: TextureRegistry.SurfaceTextureEntry? = null
     private var previewSurface: Surface? = null
     private var imageReader: ImageReader? = null
+    private var rawImageReader: ImageReader? = null
     private var previewRequestBuilder: CaptureRequest.Builder? = null
 
     private var backgroundThread: HandlerThread? = null
@@ -271,6 +273,12 @@ class Camera2RawController(
                 }
             }, backgroundHandler)
 
+            if (isRawSupported && bayerPattern != null && rawWhiteLevel != null && rawBlackLevels != null) {
+                rawImageReader = rawCaptureWidth?.let { w ->
+                    ImageReader.newInstance(w, rawCaptureHeight!!, ImageFormat.RAW_SENSOR, 2)
+                }
+            }
+
             cameraManager.openCamera(selectedCameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     cameraDevice = camera
@@ -298,7 +306,7 @@ class Camera2RawController(
 
     private fun startPreviewSession(result: MethodChannel.Result) {
         try {
-            val surfaces = listOf(previewSurface!!, imageReader!!.surface)
+            val surfaces = listOfNotNull(previewSurface!!, imageReader!!.surface, rawImageReader?.surface)
             cameraDevice?.createCaptureSession(surfaces, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     captureSession = session
@@ -619,6 +627,11 @@ class Camera2RawController(
             return
         }
 
+        if (!mode.contains("BURST") && rawImageReader != null && onnxEngine.isLoaded) {
+            captureWithModel(captureAlpha, quarterTurns, applyIsp, result)
+            return
+        }
+
         pendingCaptureResult = result
         pendingCaptureAlpha = captureAlpha
         pendingCaptureQuarterTurns = quarterTurns
@@ -667,6 +680,134 @@ class Camera2RawController(
             pendingCaptureResult = null
             deliverFallbackCapture(captureAlpha, result, e.message)
         }
+    }
+
+    /**
+     * Takes one RAW frame and runs the generator on it. Any failure is reported to Flutter;
+     * it never silently returns a photo the model did not produce.
+     */
+    private fun captureWithModel(alpha: Double, quarterTurns: Int, applyIsp: Boolean, result: MethodChannel.Result) {
+        val reader = rawImageReader!!
+        val started = System.currentTimeMillis()
+        val rotation = (sensorOrientation + quarterTurns * 90) % 360
+        val zoom = currentZoomRatio
+        val delivered = AtomicBoolean(false)
+
+        fun fail(reason: String?) {
+            if (!delivered.compareAndSet(false, true)) return
+            Log.e(TAG, "Model capture failed: $reason")
+            isCapturingNightSight.set(false)
+            deliverFallbackCapture(alpha, result, reason ?: "Model capture failed")
+        }
+
+        reader.setOnImageAvailableListener({ source ->
+            try {
+                val frame = source.acquireLatestImage()?.use { image ->
+                    val plane = image.planes[0]
+                    RawBayerPacker.packFrame(
+                        rawBuffer = plane.buffer,
+                        rowStride = plane.rowStride,
+                        srcWidth = image.width,
+                        srcHeight = image.height,
+                        blackLevels = rawBlackLevels!!,
+                        whiteLevel = rawWhiteLevel!!,
+                        pattern = bayerPattern!!,
+                        // shortcut: half resolution (~3 MP) keeps it to ~20 tiles; use 1 if the phone is fast enough
+                        bin = if (zoom >= 2f) 1 else 2,
+                        zoom = zoom
+                    )
+                }
+                // The timeout may already have answered Flutter
+                if (frame != null && delivered.compareAndSet(false, true)) {
+                    // Own thread: inference takes seconds and must not block camera callbacks
+                    Thread { deliverModelPhoto(frame, alpha, rotation, zoom, applyIsp, started, result) }.start()
+                }
+            } catch (e: Exception) {
+                fail(e.message)
+            }
+        }, backgroundHandler)
+
+        try {
+            val request = cameraDevice!!.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(reader.surface)
+                applyLiveExposureSettings(this, alpha)
+            }.build()
+            captureSession!!.capture(request, null, backgroundHandler)
+            backgroundHandler?.postDelayed({ fail("Timed out waiting for the RAW frame") }, 4000L)
+        } catch (e: Exception) {
+            fail(e.message)
+        }
+    }
+
+    private fun deliverModelPhoto(
+        frame: PackedBayer,
+        alpha: Double,
+        rotation: Int,
+        zoom: Float,
+        applyIsp: Boolean,
+        started: Long,
+        result: MethodChannel.Result
+    ) {
+        try {
+            // The slider's 100x position is 0 EV
+            val ev = (ln(alpha / 100.0) / ln(2.0)).toFloat()
+            val gain = RawPhotoEnhancer.meterGain(frame, ev)
+            var modelMs = 0.0
+            val rgb = RawPhotoEnhancer.enhance(frame, gain) { tile, conditioning ->
+                onnxEngine.enhanceRaw(tile, conditioning).also { modelMs += it.latencyMs }.rgbNchw
+            }
+            val after = RawPhotoEnhancer.toArgb(
+                rgb, 2 * frame.width, 2 * frame.height, inputIsLinear = false,
+                awbStrength = if (applyIsp) 0.5f else 0f, saturation = if (applyIsp) 1.15f else 1f
+            )
+            val before = RawPhotoEnhancer.toArgb(
+                RawPhotoEnhancer.gainOnly(frame, gain), frame.width, frame.height, inputIsLinear = true,
+                awbStrength = 1f, saturation = 1f
+            )
+            val afterBytes = encodeUprightJpeg(after, rotation)
+            val beforeBytes = encodeUprightJpeg(before, rotation)
+            val latencyMs = (System.currentTimeMillis() - started).toDouble()
+            lastCaptureLatencyMs = latencyMs
+            Log.i(TAG, "Model photo: gain=$gain, model=${modelMs}ms on ${onnxEngine.activeProvider}, total=${latencyMs}ms")
+            val sideways = rotation % 180 != 0
+            activity.runOnUiThread {
+                result.success(
+                    mapOf(
+                        "imageBytes" to afterBytes,
+                        "beforeBytes" to beforeBytes,
+                        "width" to if (sideways) after.height else after.width,
+                        "height" to if (sideways) after.width else after.height,
+                        "alpha" to gain.toDouble(),
+                        "latencyMs" to latencyMs,
+                        "modelLatencyMs" to modelMs,
+                        "pipeline" to "MODEL",
+                        "framesIntegrated" to 1,
+                        "meanLuma" to lastEstimatedLuma,
+                        "zoomRatio" to zoom.toDouble(),
+                        "iso" to lastObservedIso,
+                        "exposureTimeNs" to lastObservedExposureTimeNs,
+                        "isRaw" to true,
+                        "sensorOrientation" to sensorOrientation,
+                        "ispApplied" to applyIsp
+                    )
+                )
+            }
+        } catch (e: Throwable) { // Throwable: a full-frame photo can run out of memory
+            Log.e(TAG, "Model photo failed", e)
+            deliverFallbackCapture(alpha, result, "Model photo failed: ${e.message}")
+        } finally {
+            isCapturingNightSight.set(false)
+        }
+    }
+
+    private fun encodeUprightJpeg(image: ArgbImage, rotation: Int): ByteArray {
+        val bitmap = Bitmap.createBitmap(image.pixels, image.width, image.height, Bitmap.Config.ARGB_8888)
+        val upright = rotateBitmap(bitmap, rotation)
+        val stream = ByteArrayOutputStream()
+        upright.compress(Bitmap.CompressFormat.JPEG, 95, stream)
+        if (upright !== bitmap) upright.recycle()
+        bitmap.recycle()
+        return stream.toByteArray()
     }
 
     private fun handleNightSightBurstFrame(image: Image) {
@@ -951,6 +1092,7 @@ class Camera2RawController(
                 // Reference-based metrics are unavailable on live camera captures (no ground truth).
                 "psnr" to null,
                 "ssim" to null,
+                "pipeline" to "ISP_BURST",
                 "framesIntegrated" to burstFramesReceived,
                 "meanLuma" to lastEstimatedLuma,
                 "sharpnessScore" to sharpness,
@@ -1013,6 +1155,9 @@ class Camera2RawController(
 
             imageReader?.close()
             imageReader = null
+
+            rawImageReader?.close()
+            rawImageReader = null
 
             surfaceTextureEntry?.release()
             surfaceTextureEntry = null

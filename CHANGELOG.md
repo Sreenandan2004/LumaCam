@@ -11,6 +11,24 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Feature — Photos in the app are made by the model (Lakshmi)
+
+- **What / Why:** The app loaded the ONNX model but never used it: every photo came from the multi-frame ISP filter. NIGHT SIGHT
+  and PRO now take one `RAW_SENSOR` frame, average 2x2 same-colour pixels (~3 MP output), meter it, run the model on overlapping
+  tiles, blend them and apply the § 6 colour step. BURST, and any phone without RAW or a loaded model, still uses the filter,
+  and the preview says which one made the photo. The input gain follows the new decision OD-7.
+  A failed capture now shows the error; before, the preview showed a bundled sample photo.
+  `RawBayerPacker.packRawSensorToNchw` (never called) is replaced by `packFrame`, which packs the whole frame.
+  Merge sixth, after `feature/opt-int8-input-precision`.
+- **Files:** `mobile/android/app/src/main/kotlin/com/lumacam/lumacam/` (`RawPhotoEnhancer.kt` new, `RawBayerPacker.kt`,
+  `Camera2RawController.kt`), `mobile/android/app/src/test/.../RawPhotoEnhancerTest.kt` (new), `mobile/android/app/build.gradle.kts`
+  (JUnit), `mobile/lib/core/services/camera2_service.dart`, `mobile/lib/presentation/screens/` (`gcam_camera_screen.dart`,
+  `captured_preview_screen.dart`), `mobile/test/widget_test.dart`, `docs/api_specifications.md`, `Progress.md`, `me.md`, `CHANGELOG.md`.
+- **Verification:** With Flutter 3.44.9 on Linux: `flutter test` → 4 passed; `flutter analyze` → no errors;
+  `gradlew :app:testDebugUnitTest` → 5 passed; `flutter build apk --debug` → built. **Not yet run on a phone.**
+- **Impact / Follow-ups:** The model file must be installed on the phone or bundled in the APK (OD-4 keeps it out of git).
+  Colours and speed must be checked on the Pixel 7, because the model was trained on a Sony sensor.
+
 ### Fix — INT8 model keeps its first encoder block in FP32 (Lakshmi)
 
 - **What / Why:** On the 562-pair SID test benchmark, INT8 lost 1.48 dB (28.15 → 26.67 dB) against our limit of 0.5 dB. Low-light
@@ -667,6 +685,7 @@ Five stacked branches, each based on the previous one. Merge them into `dev` **i
 | OD-4 | Git LFS for `.onnx`/`.tflite` vs `.gitignore` | Nandan | ✅ Resolved (2026-12-29): Keep gitignored; publish via GitHub Releases / Drive |
 | OD-5 | 8-bit vs 16-bit ground truth | Nandan | ✅ Resolved (2026-12-29): Keep `output_bps=8` |
 | OD-6 | ONNX input name `alpha_exposure` vs `alpha_cond`; fixed vs dynamic shapes | Nandan, Lakshmi | ✅ Resolved (2026-12-29): Standardize on `alpha_exposure` + fixed 256×256 default |
+| OD-7 | Input gain on phone captures separate from the conditioning value | Nandan, Veni | ✅ Resolved (2027-01-02): gain 1–300x as metered, conditioning clamped to 100–300 |
 
 ### Docs — OD-3 resolved, OD-6 added after rebasing onto `report.md` (branch 5, Lakshmi)
 

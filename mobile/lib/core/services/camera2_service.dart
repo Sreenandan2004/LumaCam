@@ -261,6 +261,9 @@ class Camera2Service {
             'isRaw': res['isRaw'] as bool? ?? _isRawSupported,
             'sensorOrientation': res['sensorOrientation'] as int? ?? _sensorOrientation,
             'ispApplied': res['ispApplied'] as bool? ?? applyIsp,
+            'pipeline': res['pipeline'] as String?,
+            'modelLatencyMs': (res['modelLatencyMs'] as num?)?.toDouble(),
+            'error': res['error'] as String?,
           };
         }
       } catch (e) {
