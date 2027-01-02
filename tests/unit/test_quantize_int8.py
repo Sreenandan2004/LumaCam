@@ -97,14 +97,13 @@ class TestQuantizationExecution:
         assert res["audit"]["agreement_psnr_db"] > 0.0
         assert res["audit"]["int8_cpu_ms"] > 0.0
 
-        # The dark input must reach the network unrounded: enc1 reads it in FP32, later blocks are INT8
-        nodes = {node.name: node for node in onnx.load(str(out_int8)).graph.node}
-        enc1_convs = [n for name, n in nodes.items() if "/enc1/" in name and n.op_type == "Conv"]
-        enc2_convs = [n for name, n in nodes.items() if "/enc2/" in name and n.op_type == "Conv"]
-        assert enc1_convs and enc2_convs
-        assert "input_bayer" in enc1_convs[0].input
-        assert not any("quantized" in i.lower() for n in enc1_convs for i in n.input)
-        assert all("DequantizeLinear_Output" in n.input[1] for n in enc2_convs)
+        # Faint detail must stay unrounded at high resolution, while the heavy deep blocks are INT8
+        convs = [n for n in onnx.load(str(out_int8)).graph.node if n.op_type == "Conv"]
+        high_res = [n for n in convs if any(b in n.name for b in ("/enc1/", "/enc2/", "/dec1/", "/dec2/", "/head/"))]
+        deep = [n for n in convs if any(b in n.name for b in ("/enc3/", "/enc4/", "/bottleneck/", "/dec4/"))]
+        assert high_res and deep
+        assert not any("DequantizeLinear" in n.input[1] for n in high_res)
+        assert all("DequantizeLinear" in n.input[1] for n in deep)
 
     def test_renamed_first_block_fails_loudly(self, tmp_path):
         value = lambda name: helper.make_tensor_value_info(name, TensorProto.FLOAT, [1])

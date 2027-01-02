@@ -11,17 +11,22 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
-### Fix — INT8 model keeps its first encoder block in FP32 (Lakshmi)
+### Fix — INT8 model keeps detail in dark photos (Lakshmi)
 
-- **What / Why:** On the 562-pair SID test benchmark, INT8 lost 1.48 dB (28.15 → 26.67 dB) against our limit of 0.5 dB. Low-light
-  input sits in the lowest few percent of `[0, 1]`, so 8-bit steps in the first block round the signal away. `enc1` now stays in
-  FP32; everything else is still INT8. Quantization raises if no `/enc1/` node exists, so a rename cannot silently undo this.
-  Per-channel weights, FP32 FiLM, FP32 attention gates and an FP32 head were also tried and did not fix the loss.
-  Merge fifth, after `feature/dataset-scene-pairing`.
-- **Files:** `edge_opt/quantize_int8.py`, `tests/unit/test_quantize_int8.py`, `CHANGELOG.md`.
-- **Verification:** 10 SID `val` patches, calibrated on 10 others: FP32 25.73 dB, old INT8 25.40 dB, new INT8 25.67 dB;
-  7.94 → 7.97 MB. Both new checks fail on the old code. `tests/unit` passes. The full test-split benchmark is still to be re-run.
-- **Impact / Follow-ups:** Re-quantize any existing INT8 file. ONNX input/output contract is unchanged.
+- **What / Why:** On the 562-pair SID test benchmark, INT8 lost 1.48 dB (28.15 → 26.67 dB) against our limit of 0.5 dB. The loss
+  comes from rounding activations to 8 bits, not from the weights. Two changes: the two highest-resolution levels and the head
+  stay in FP32 (they hold few weights), and activation ranges use the 99.999th percentile instead of MinMax, so a few outliers
+  no longer coarsen every step. Quantization raises if one of these blocks is missing, so a rename cannot silently undo this.
+  Calibration now uses 10 patches from `train`, so `val` can be used to compare recipes. Merge fifth, after
+  `feature/dataset-scene-pairing`.
+- **Files:** `edge_opt/quantize_int8.py`, `notebooks/train_lumacam_kaggle.ipynb`, `train.md`, `tests/unit/test_quantize_int8.py`,
+  `CHANGELOG.md`.
+- **Verification:** 23 recipe runs, calibrated on `train` (one on `val`), scored on 60 `val` patches. Loss against FP32: all-INT8
+  0.95 dB, only `enc1` in FP32 0.77 dB, this recipe **0.055 dB** at 8.63 MB. 16-bit activations lost 0.011 dB but ran slower than
+  FP32 on CPU (347 ms, against 213–247 ms for FP32 and 191 ms for this recipe). The updated test fails on the previous code.
+  Full test-split result: pending.
+- **Impact / Follow-ups:** Re-quantize any existing INT8 file. ONNX input/output contract is unchanged. An earlier version of this
+  branch kept only `enc1` in FP32 and reported 0.05 dB from 10 patches; on the test split it still lost 1.34 dB.
 
 ### Fix — SID loader was dropping 85% of the dataset (Lakshmi)
 

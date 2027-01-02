@@ -76,7 +76,7 @@ Use [`notebooks/train_lumacam_colab.ipynb`](notebooks/train_lumacam_colab.ipynb)
    - If Colab disconnects mid-run, simply reconnect and click **Run all**—Cell 5 auto-resumes from `lumacam_latest.pt` (restoring generator, discriminator, Adam states, CosineAnnealing schedulers, and loss history).
 6. **Automatic Post-Training Outputs (Cells 6–7):**
    - Plots `training_curves.png`, `enhancement_comparison.png`, and `attention_maps.png` into `MyDrive/LumaCam/results/`.
-   - Exports `lumacam_generator.onnx` (FP32), extracts 30 real `val` calibration patches, quantizes `lumacam_generator_int8.onnx` (QDQ INT8), and runs `model/evaluate.py --split test` saving `benchmark_report.md` and `benchmark_summary.json` into `MyDrive/LumaCam/results/`.
+   - Exports `lumacam_generator.onnx` (FP32), extracts 10 real `train` calibration patches, quantizes `lumacam_generator_int8.onnx` (QDQ INT8), and runs `model/evaluate.py --split test` saving `benchmark_report.md` and `benchmark_summary.json` into `MyDrive/LumaCam/results/`.
 
 ---
 
@@ -152,18 +152,18 @@ python model/export_onnx.py \
 ```
 *Confirm `onnx.checker` passes and PyTorch vs ONNX Runtime `max |diff| < 1e-4`.*
 
-### Step 2: Extract Real `val` Calibration Patches & Quantize to INT8 (QDQ)
+### Step 2: Extract Real `train` Calibration Patches & Quantize to INT8 (QDQ)
 ```bash
 python edge_opt/quantize_int8.py \
   --input edge_opt/models/lumacam_generator.onnx \
   --output edge_opt/models/lumacam_generator_int8.onnx \
   --calibration-dir edge_opt/calibration_samples \
   --extract-calibration \
-  --samples 30 \
-  --split val \
+  --samples 10 \
+  --split train \
   --data-root data/Sony
 ```
-*(If `data/Sony` is not available locally, omit `--data-root data/Sony` to extract synthetic calibration patches for smoke testing, though real `val` patches are required for final accuracy numbers.)*
+*(If `data/Sony` is not available locally, omit `--data-root data/Sony` to extract synthetic calibration patches for smoke testing, though real `train` patches are required for final accuracy numbers.)*
 
 ### Step 3: Quantitative Benchmark on Unseen `test` Split (`1xxxx`)
 ```bash
