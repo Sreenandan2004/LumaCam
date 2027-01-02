@@ -11,6 +11,25 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Docs — Final project report with measured values (Lakshmi)
+
+- **What / Why:** New final report in `Report/final/` (LaTeX source and PDF). The Phase 1 report and the two metrics JSON files contained
+  results we have no measurement record for: 28.88 dB after 500 epochs, 24.8 ms on a Pixel 7 NPU, GTX 1650 timings, 7.76 M parameters and a
+  "training curve" drawn from a formula in `scripts/generate_presentation_assets.py`. The new report uses only values from our training
+  logs, benchmark output and code, or from cited papers. Pixel 7 results are marked "not yet measured". Design details were corrected
+  from the code too (loss weights, BCE adversarial loss, 62x62 PatchGAN output).
+  The JSON files now hold measured values, with `null` for anything unmeasured; their keys changed (no code reads them).
+  Older documents that still contain the unmeasured numbers now start with a warning. The Phase 1 LaTeX source is unchanged.
+  Merge seventh, after `feature/app-raw-model-capture`.
+- **Files:** `Report/final/` (new), `Report/Assets/metrics_and_values.json`, `evaluations/benchmark_data.json`, `README.md`, `AGENTS.md`,
+  `Progress.md`, `me.md`, `docs/phase1_deliverables.md`, warnings in `report.md`, `Report/contents.md`, `evaluations/metrics_guide.md`,
+  `project_presentation/contents.md` and `project_presentation/demo_script.md`, `CHANGELOG.md`.
+- **Verification:** `tectonic main.tex` → 33-page PDF, no undefined references; every page checked by eye. `python -m pytest tests/unit`,
+  run in two halves → 50 + 34 passed. Published values checked against the two papers' PDFs.
+- **Impact / Follow-ups:** Add the Pixel 7 results to chapter 5 (sections 5.6 and 5.8), chapter 6 and the abstract after the phone test. The slides,
+  `metrics_guide.md`, both figure scripts in `scripts/` and the app's training info sheet still need correcting. Running those scripts
+  recreates the invented figures, and `generate_showcase_artifacts.py` overwrites `evaluations/benchmark_data.json`.
+
 ### Feature — Photos in the app are made by the model (Lakshmi)
 
 - **What / Why:** The app loaded the ONNX model but never used it: every photo came from the multi-frame ISP filter. NIGHT SIGHT

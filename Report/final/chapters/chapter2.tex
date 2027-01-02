@@ -1,0 +1,54 @@
+\chapter{LITERATURE SURVEY}
+
+\section{Classical Methods}
+Histogram equalization and its contrast-limited variant redistribute pixel intensities. They are fast, but they amplify noise in dark regions because they do not model it. Retinex theory~\cite{land1977retinex} treats an image as the product of illumination and reflectance,
+\begin{equation}
+S(x, y) = L(x, y) \cdot R(x, y),
+\label{eq:retinex}
+\end{equation}
+so that the illumination can be corrected separately. Separating the two from one image is ambiguous and needs further assumptions.
+
+Burst photography~\cite{hasinoff2016burst} aligns and merges several short exposures. It reduces noise effectively and is widely used in phones, but moving subjects are hard to align.
+
+\section{Learning from sRGB Images}
+Retinex-Net~\cite{wei2018deep} learns the Retinex decomposition with a neural network. Zero-DCE~\cite{guo2020zero} learns brightness curves without paired training images and is very light. Both work on processed 8-bit images, where part of the shadow information has already been lost.
+
+\section{Learning from RAW Data}
+Chen et al.~\cite{chen2018learning} introduced the See-in-the-Dark (SID) dataset, which pairs short-exposure RAW frames with long-exposure references. They trained a U-Net~\cite{ronneberger2015u} to map the RAW data directly to sRGB and reported 28.88~dB PSNR and 0.787 SSIM on the Sony subset. They also reported 0.38~s to process a full-resolution Sony image. The amplification ratio is applied to the input as a multiplier, and the network itself is not told its value.
+
+\section{Attention and Adversarial Training}
+Attention gates~\cite{oktay2018attention} were proposed for medical images. They weight the skip connections of a U-Net so that less useful regions contribute less.
+
+Isola et al.~\cite{isola2017image} combined an $L_1$ loss with a PatchGAN discriminator, which judges whether local patches look real. This encourages sharper textures than a pixel loss alone.
+
+Our base paper, Thesia and Suthar~\cite{thesia2026bridging}, combines attention gates and adversarial training for SID. It reports 28.96~dB PSNR, 0.788 SSIM and 0.112 LPIPS, with about 0.06~s per $1024 \times 1024$ image on an RTX~3090. Its ablation study reports that the adversarial loss improved all three measures. The authors name quantization for mobile devices as future work, which is one of the topics of this project.
+
+Diffusion models can produce realistic detail, but they run the network many times per image. The base paper lists 2.5 to 5~seconds per image for the two diffusion methods it compares.
+
+\section{Conditioning and Quantization}
+FiLM~\cite{perez2018film} lets an external value control a network by scaling and shifting its feature maps. We use it to supply the exposure ratio.
+
+Quantization~\cite{jacob2018quantization} stores and computes with 8-bit integers instead of 32-bit floating-point numbers:
+\begin{equation}
+q = \text{round}\left(\frac{x}{S}\right) + Z
+\label{eq:quant}
+\end{equation}
+where $S$ is the scale and $Z$ the zero point. Post-training quantization needs no retraining. It only needs sample inputs for choosing the activation ranges.
+
+\section{Summary and Research Gap}
+Table~\ref{tab:literature} summarizes the two closest works. The figures are those published by the authors. They were obtained with different evaluation settings from ours, so they give context rather than a ranking.
+
+\begin{table}[h]
+\centering
+\caption{Published results of the closest related work on SID Sony}
+\label{tab:literature}
+\small
+\begin{tabularx}{\textwidth}{Xcccc}
+\toprule
+\textbf{Method} & \textbf{PSNR (dB)} & \textbf{SSIM} & \textbf{LPIPS} & \textbf{Mobile model} \\ \midrule
+Chen et al.~\cite{chen2018learning}, U-Net & 28.88 & 0.787 & not reported & No \\
+Thesia and Suthar~\cite{thesia2026bridging}, Attention U-Net GAN & 28.96 & 0.788 & 0.112 & Future work \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+Two gaps follow. The exposure ratio is not available to these networks as an explicit input, and neither work takes the model to a quantized mobile application. LumaCam addresses both.

@@ -42,7 +42,7 @@
 | INT8 PSNR drop vs FP32 | < 0.5 dB | Pending converged weights *(Epoch 5 delta: -0.05 dB)* | `results/benchmark_report.md` |
 | Pixel 7 on-device latency | ≤ 33.33 ms (30 FPS) | Pending USB Pixel 7 run via `benchmark_pixel7.ps1` | — |
 
-> **Important before final submission:** `Report/contents.md` and `Report/Assets/metrics_and_values.json` currently contain Phase 1 target/literature figures (`24.8 ms`, `28.88 dB`, `0.812`). Replace them with measured converged SID `test`-split and Pixel 7 ADB benchmark outputs before final Phase 2 submission.
+> **Update 2027-01-02:** The final measurements are in [`Report/final/`](../Report/final/). `Report/contents.md` keeps its Phase 1 figures and is marked as outdated.
 
 ---
 

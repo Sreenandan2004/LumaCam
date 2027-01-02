@@ -26,9 +26,9 @@
 
 ## Remaining Action Items (Owned / Co-Owned)
 
-- [ ] **Run full 150–200 epoch convergence training** on Colab T4 (`notebooks/train_lumacam_colab.ipynb`) or Kaggle P100 using the official leak-free SID Sony split.
-- [ ] **Re-export & re-quantize on converged weights** with real SID calibration patches (`edge_opt/quantize_int8.py --extract-calibration --data-root ...`).
-- [ ] **Verify `< 0.5 dB` INT8 vs FP32 PSNR drop** on official SID `split=test` via `model/evaluate.py`, then refresh report/slide numbers (`Report/Assets/metrics_and_values.json`, `evaluations/benchmark_data.json`).
+- [x] **Final training**: 100 epochs on Kaggle T4, with and without GAN; the model without GAN was chosen.
+- [x] **Re-export & re-quantize** with 10 real SID `train` patches.
+- [x] **INT8 vs FP32 PSNR drop** on SID `split=test`: 0.24 dB. Report and JSON metrics updated; slides, `metrics_guide.md` and the app's training info sheet still show old numbers.
 - [ ] **Run live Pixel 7 ADB benchmark** via `edge_opt/benchmark_pixel7.ps1` (stage `onnxruntime_perf_test` or `benchmark_model` in `edge_opt/tools/`).
 - [ ] **Optional `.tflite` export:** run `edge_opt/export_tflite.py` on Colab/Linux/WSL2 if comparing LiteRT GPU/NPU delegates.
 - [x] **Sign off Open Decisions** in [`docs/api_specifications.md § 7`](docs/api_specifications.md): **OD-1** through **OD-6** all resolved (2026-12-29).

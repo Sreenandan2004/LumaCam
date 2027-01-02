@@ -1,0 +1,131 @@
+\chapter{IMPLEMENTATION}
+
+\section{Tools}
+Table~\ref{tab:tools} lists the main tools.
+
+\begin{table}[h]
+\centering
+\caption{Tools used in the project}
+\label{tab:tools}
+\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\textbf{Part} & \textbf{Tools} \\ \midrule
+Training & Python, PyTorch, rawpy, Kaggle notebooks with an NVIDIA Tesla T4 GPU \\
+Evaluation & torchmetrics (SSIM), LPIPS with AlexNet~\cite{zhang2018unreasonable} \\
+Deployment & ONNX (opset 17), ONNX Runtime \\
+Application & Flutter 3.44, Kotlin, Android Camera2, ONNX Runtime for Android \\
+Quality control & pytest, flutter test, JUnit, Git and GitHub pull requests \\ \bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Dataset}
+We used the Sony part of SID~\cite{chen2018learning}, captured with a Sony $\alpha$7S~II. The first digit of a scene number gives its official split, which prevents a scene from appearing in both training and testing. Table~\ref{tab:dataset} shows the pairs.
+
+\begin{table}[h]
+\centering
+\caption{SID Sony image pairs used}
+\label{tab:dataset}
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Split} & \textbf{Pairs in the split} & \textbf{Pairs used} \\ \midrule
+Training & 1,865 & 1,865 \\
+Validation & 234 & 234 \\
+Test & 598 & 562 \\ \midrule
+Total & 2,697 & 2,661 \\ \bottomrule
+\end{tabular}
+\end{table}
+
+The 36 excluded test pairs belong to scenes 10034, 10045 and 10172. The dataset authors list these scenes as misaligned.
+
+The reference images are long-exposure frames developed with rawpy, using the camera's white balance and no automatic brightening. Training uses random $512 \times 512$ crops with horizontal and vertical flips. Crops always start at even coordinates, because an odd offset would swap the Bayer colours.
+
+\subsection{A Data Error Found During Testing}
+A short trial run reported 280 training pairs instead of 1,865. A scene has many short frames but one long frame, and our loader had matched them by scene \emph{and} frame number. It therefore used only the first short frame of each scene. We corrected the matching and added tests that compare the result with the official lists. Results obtained before this correction are not used in this report.
+
+\section{Training}
+Both models were trained with the settings in Table~\ref{tab:training}. Only the adversarial loss differed.
+
+\begin{table}[h]
+\centering
+\caption{Training settings}
+\label{tab:training}
+\small
+\begin{tabular}{ll}
+\toprule
+\textbf{Setting} & \textbf{Value} \\ \midrule
+Epochs & 100 \\
+Batch size & 4 (467 batches per epoch) \\
+Patch size & $512 \times 512$ \\
+Optimizer & Adam, $\beta_1 = 0.5$, $\beta_2 = 0.999$ \\
+Learning rate & $10^{-4}$, reduced to $10^{-6}$ with a cosine schedule \\
+Gradient clipping & Norm 5.0 \\
+Precision & 32-bit floating point \\
+Adversarial loss & Starts after 5 epochs (GAN model only) \\
+Model kept & Highest validation PSNR \\ \bottomrule
+\end{tabular}
+\end{table}
+
+Training took 3.3~hours without the adversarial loss and 8.8~hours with it. Decoded frames were cached on disk, so the first epoch of the final model took about 27~minutes and later ones under 2~minutes.
+
+\section{Export and Quantization}
+\label{sec:quant_impl}
+The trained generator was exported to ONNX with a fixed input of $(1, 4, 256, 256)$. The largest difference between PyTorch and ONNX outputs in the export check was $8.0 \times 10^{-7}$, so the export does not affect quality.
+
+Static post-training quantization was done with ONNX Runtime. Quantizing the whole network lost 1.48~dB on the test split, which missed our limit of 0.5~dB. We compared recipes on 60 validation patches and found that the loss comes mainly from rounding the \emph{activations}, not the weights. The final recipe makes two changes:
+\begin{enumerate}
+    \item \textbf{Mixed precision.} The two highest-resolution levels and the output head stay in 32-bit floating point. They carry the faintest detail but contain few weights, so the file grows by only about 0.7~MB.
+    \item \textbf{Percentile calibration.} Activation ranges use the 99.999th percentile instead of the absolute maximum, so that a few extreme values do not make every 8-bit step coarser.
+\end{enumerate}
+Calibration used 10 patches from the \emph{training} split. The recipe was chosen on the validation split, and the test split was used for the final measurement.
+
+\section{Android Application}
+The interface is written in Flutter and the camera control in Kotlin.
+
+\subsection{Camera}
+The live preview is drawn from a Camera2 \texttt{SurfaceTexture}, so frames are not copied into Dart. The user can zoom, tap to focus, set the exposure, and choose ISO and shutter speed in PRO mode.
+
+\subsection{Photo Capture}
+In NIGHT SIGHT and PRO modes the application:
+\begin{enumerate}
+    \item captures one \texttt{RAW\_SENSOR} frame;
+    \item reads the black level, white level and Bayer order from Camera2;
+    \item averages $2 \times 2$ pixels of the same colour, giving about 3~MP from a 12~MP sensor frame;
+    \item computes the gain using Equation~\ref{eq:gain};
+    \item runs the network on overlapping tiles, about 20 for such a frame, and fades them together;
+    \item applies the colour step and shows a before/after comparison.
+\end{enumerate}
+The photograph can be saved to the gallery as a JPEG.
+
+BURST mode uses a multi-frame filter without the network. So does any phone that lacks RAW support or a loaded model. The preview states which method produced the photograph. If a capture fails, an error is shown.
+
+\subsection{On-Device Inference}
+The quantized model runs in ONNX Runtime on the phone's CPU with four threads. Android's NNAPI accelerator interface is available in the code, but we have not verified its output, so it is not the default.
+
+\section{Testing}
+Table~\ref{tab:tests} lists the automated tests. All of them passed for the version described here.
+
+\begin{table}[h]
+\centering
+\caption{Automated tests}
+\label{tab:tests}
+\small
+\begin{tabular}{lc}
+\toprule
+\textbf{Area} & \textbf{Tests passed} \\ \midrule
+Dataset loading and splits & 19 \\
+Colour step & 16 \\
+Network shapes, conditioning and losses & 10 \\
+Evaluation & 10 \\
+ONNX export & 8 \\
+LiteRT export tool & 8 \\
+Quantization & 6 \\
+Training notebook & 5 \\
+ONNX benchmark tool & 2 \\ \midrule
+Python total & 84 \\ \midrule
+Flutter interface & 4 \\
+Kotlin RAW processing & 5 \\ \midrule
+\textbf{All tests} & \textbf{93} \\ \bottomrule
+\end{tabular}
+\end{table}

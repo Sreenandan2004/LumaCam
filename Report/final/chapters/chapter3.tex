@@ -1,0 +1,123 @@
+\chapter{SYSTEM DESIGN}
+
+\section{Overview}
+Figure~\ref{fig:architecture} shows how the application processes a photograph. The network processes still photographs. The live viewfinder shows the normal camera preview.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{figures/architecture.pdf}
+\caption{Processing of one photograph in LumaCam}
+\label{fig:architecture}
+\end{figure}
+
+\section{RAW Input}
+\subsection{Normalization}
+The black level $b_0$ is subtracted and the result is scaled by the white level $w_0$:
+\begin{equation}
+x_{norm} = \frac{\max(x_{raw} - b_0,\, 0)}{w_0 - b_0}
+\label{eq:normalize}
+\end{equation}
+For the Sony $\alpha$7S~II, $b_0 = 512$ and $w_0 = 16383$. On a phone, both values are read from Camera2.
+
+\subsection{Packing}
+Every $2 \times 2$ Bayer cell becomes one position with four channels:
+\begin{equation}
+\begin{aligned}
+X(i,j,0) &= x_{norm}(2i,\,2j) &&\text{(R)} \\
+X(i,j,1) &= x_{norm}(2i,\,2j+1) &&\text{(G1)} \\
+X(i,j,2) &= x_{norm}(2i+1,\,2j+1) &&\text{(B)} \\
+X(i,j,3) &= x_{norm}(2i+1,\,2j) &&\text{(G2)}
+\end{aligned}
+\label{eq:packing}
+\end{equation}
+Packing halves the width and height and gives every position the same meaning. The equation is for an RGGB sensor; the application also handles the other three Bayer orders.
+
+\subsection{Amplification}
+The packed data is multiplied by the exposure ratio $\alpha$ and limited to 1:
+\begin{equation}
+X_{in} = \min(\alpha \cdot X,\; 1)
+\label{eq:amplify}
+\end{equation}
+In training, $\alpha$ is the long exposure time divided by the short one.
+
+\section{Generator Network}
+The generator is a U-Net with four encoder stages, a bottleneck and four decoder stages. It has 8,159,264 parameters. Table~\ref{tab:shapes} lists the tensor sizes for a $512 \times 512$ patch.
+
+\begin{table}[h]
+\centering
+\caption{Tensor sizes in the generator for a $512 \times 512$ RAW patch}
+\label{tab:shapes}
+\small
+\begin{tabular}{lcc}
+\toprule
+\textbf{Stage} & \textbf{Channels} & \textbf{Height $\times$ width} \\ \midrule
+Packed input & 4 & $256 \times 256$ \\
+Encoder 1 / Decoder 1 & 32 & $256 \times 256$ \\
+Encoder 2 / Decoder 2 & 64 & $128 \times 128$ \\
+Encoder 3 / Decoder 3 & 128 & $64 \times 64$ \\
+Encoder 4 / Decoder 4 & 256 & $32 \times 32$ \\
+Bottleneck with FiLM & 512 & $16 \times 16$ \\
+Output head before PixelShuffle & 12 & $256 \times 256$ \\
+Output sRGB image & 3 & $512 \times 512$ \\ \bottomrule
+\end{tabular}
+\end{table}
+
+Each stage has two $3 \times 3$ convolutions with LeakyReLU activations. Max pooling reduces the size in the encoder, and transposed convolutions increase it in the decoder.
+
+\subsection{Exposure Conditioning with FiLM}
+The ratio is first compressed with a logarithm:
+\begin{equation}
+c = \frac{\log_2(\max(\alpha, 1))}{10}
+\label{eq:lognorm}
+\end{equation}
+Ratios of 100 and 300 become 0.66 and 0.82. A two-layer perceptron maps $c$ to a scale $\gamma$ and a shift $\beta$ for each of the 512 bottleneck channels:
+\begin{equation}
+\hat{F} = (1 + \gamma(c)) \odot F + \beta(c)
+\label{eq:film}
+\end{equation}
+The last layer of the perceptron starts at zero, so $\gamma = \beta = 0$ and $\hat{F} = F$ at first. Training therefore begins with an ordinary U-Net.
+
+\subsection{Attention Gates}
+Each skip connection passes through an attention gate. The gate combines the encoder features $x$ with the coarser decoder features $g$:
+\begin{equation}
+a = \text{sigmoid}\big(\psi(\text{ReLU}(\text{GN}(W_x x + W_g g)))\big), \qquad \hat{x} = a \odot x
+\label{eq:attention}
+\end{equation}
+$W_x$, $W_g$ and $\psi$ are $1 \times 1$ convolutions and GN is group normalization. The map $a$ holds one weight between 0 and 1 for each position.
+
+\subsection{Output Head}
+A $3 \times 3$ convolution produces 12 channels, and PixelShuffle~\cite{shi2016real} rearranges them into three channels at twice the width and height. A sigmoid keeps the output in $[0, 1]$. The output is already a gamma-encoded sRGB image, because the training references are.
+
+\section{Discriminator}
+\label{sec:discriminator}
+The adversarial experiment uses a PatchGAN discriminator~\cite{isola2017image} with 2,767,937 parameters. It receives the packed RAW data, enlarged to the image size, together with a real or generated image. Its receptive field grows as
+\begin{equation}
+R_k = R_{k-1} + (K_k - 1)\prod_{i=1}^{k-1} S_i
+\label{eq:receptive}
+\end{equation}
+Five layers with kernel size 4 and strides 2, 2, 2, 1, 1 give 4, 10, 22, 46 and finally \textbf{70} pixels. Each value in the $62 \times 62$ output therefore judges a $70 \times 70$ patch. The discriminator is used only in training.
+
+\section{Loss Functions}
+\begin{equation}
+\mathcal{L}_{total} = 100\,\mathcal{L}_1 + 10\,(1 - \text{MS-SSIM}) + \lambda_{adv}\,\mathcal{L}_{adv}
+\label{eq:loss}
+\end{equation}
+\begin{itemize}
+    \item $\mathcal{L}_1$ is the mean absolute difference from the reference. It controls brightness and colour.
+    \item MS-SSIM~\cite{wang2003multiscale} compares structure and contrast at five scales.
+    \item $\mathcal{L}_{adv}$ is the binary cross-entropy of the discriminator's output with the label ``real''.
+\end{itemize}
+We trained one model with $\lambda_{adv} = 1$ and one without the adversarial term. Chapter~\ref{ch:results} compares them.
+
+\section{Gain Rule for Phone Photographs}
+\label{sec:gain}
+SID frames are so dark that they need a gain of 100 to 300. A phone in a dim room usually collects much more light, and the same gain would turn its photographs white. The application therefore computes the gain from the scene. With $m$ the mean of the packed frame and EV the position of the exposure slider,
+\begin{equation}
+\alpha_{gain} = \text{clamp}\left(\frac{0.10}{m} \cdot 2^{EV},\; 1,\; 300\right), \qquad
+\alpha_{cond} = \text{clamp}(\alpha_{gain},\; 100,\; 300)
+\label{eq:gain}
+\end{equation}
+The input is multiplied by $\alpha_{gain}$, while the network is told $\alpha_{cond}$, which stays within the range seen in training. Section~\ref{sec:gain_results} tests this rule.
+
+\section{Colour Step}
+The network learned the colours of a Sony sensor, so other sensors may leave a colour cast. A final step applies gray-world white balance in linear light at half strength, with every gain limited to between 0.5 and 2, and raises saturation by 15\% at constant hue. This step is meant for viewing. It is not part of the main quality measurement.

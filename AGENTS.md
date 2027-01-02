@@ -142,7 +142,8 @@ LumaCam/
 ├── train.md                                # Complete model training, export, PTQ & deployment playbook
 ├── app.py                                  # Interactive Streamlit camera demo & metrics dashboard
 ├── demo_raw_camera.py                      # Offline Bayer raw camera simulator & CLI demo
-├── Report/                                 # Phase 1 Capstone Project Report
+├── Report/                                 # Project reports
+│   ├── final/                              # Final report: LaTeX source, figures & PDF (measured values only)
 │   ├── contents.md                         # Academic report draft
 │   ├── latex/                              # Overleaf-ready KTU LaTeX project source & figures
 │   ├── Assets/                             # Report figures, diagrams, JSON metrics & values
