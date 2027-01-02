@@ -178,7 +178,8 @@ class Camera2RawController(
     fun initialize(result: MethodChannel.Result) {
         startBackgroundThread()
         // Load ONNX Runtime generator off the main thread when a staged/bundled model exists.
-        backgroundHandler?.post { onnxEngine.load(preferNnapi = true) }
+        // CPU first: NNAPI output has not been checked against the benchmarked CPU results
+        backgroundHandler?.post { onnxEngine.load(preferNnapi = false) }
 
         try {
             for (id in cameraManager.cameraIdList) {
