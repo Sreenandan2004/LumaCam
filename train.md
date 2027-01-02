@@ -76,13 +76,13 @@ Use [`notebooks/train_lumacam_colab.ipynb`](notebooks/train_lumacam_colab.ipynb)
    - If Colab disconnects mid-run, simply reconnect and click **Run all**—Cell 5 auto-resumes from `lumacam_latest.pt` (restoring generator, discriminator, Adam states, CosineAnnealing schedulers, and loss history).
 6. **Automatic Post-Training Outputs (Cells 6–7):**
    - Plots `training_curves.png`, `enhancement_comparison.png`, and `attention_maps.png` into `MyDrive/LumaCam/results/`.
-   - Exports `lumacam_generator.onnx` (FP32), extracts 30 real `val` calibration patches, quantizes `lumacam_generator_int8.onnx` (QDQ INT8), and runs `model/evaluate.py --split test` saving `benchmark_report.md` and `benchmark_summary.json` into `MyDrive/LumaCam/results/`.
+   - Exports `lumacam_generator.onnx` (FP32), extracts 10 real `train` calibration patches, quantizes `lumacam_generator_int8.onnx` (QDQ INT8), and runs `model/evaluate.py --split test` saving `benchmark_report.md` and `benchmark_summary.json` into `MyDrive/LumaCam/results/`.
 
 ---
 
-## 3. Option B — Train on Kaggle P100 / T4 (Single or Multi-Account Workflow)
+## 3. Option B — Train on Kaggle T4 (Single or Multi-Account Workflow)
 
-Use [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipynb). With `/tmp/sid_cache`, **150 epochs takes ~2.5–4 GPU hours total**—one 30h account is plenty, and two separate team accounts (60 hrs combined) can run parallel experiments or relay-chain seamlessly.
+Use [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipynb). All run settings (`GIT_REF`, `EPOCHS`, `STOP_EPOCH`, `MAX_TRAIN_MINUTES`, `EXPORT_NOW`) are at the top of Cell 1. Set `STOP_EPOCH = 3` for a first timing trial: total training time depends on how much of the ~58 GB train + val cache fits in `/tmp`, so measure it before planning sessions.
 
 ### Part 1: Fresh Run (Chunk 1 — Starting at Epoch 1)
 1. **Account Requirements:** Ensure the Kaggle account is **phone-verified** in Kaggle **Settings** (each teammate uses their own verified account).
@@ -90,17 +90,18 @@ Use [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipyn
 3. **Attach Dataset Only (Do NOT attach old Epoch-5 weights):** Under **Input $\rightarrow$ + Add Input**, attach **`moodoki/sid-sony`**. Leave any legacy `lumacam_best.pt` unattached so Chunk 1 starts cleanly at Epoch 1.
 4. **Configure Session Settings:**
    - **Internet:** **ON**
-   - **Accelerator:** Select **`GPU P100`** if available (faster queue allocation). If only **`GPU T4 x2`** appears and batch **Commit** sits `Queued...`, click **Start Session** (power icon) and run **Interactive** (`Run All`).
+   - **Accelerator:** Select **`GPU T4 x2`** (the notebook uses one of the two; Kaggle no longer offers the P100). If batch **Commit** sits `Queued...`, click **Start Session** (power icon) and run **Interactive** (`Run All`).
 5. **Run & Save Backups:**
    - Cell 4 stops safely at **`MAX_TRAIN_MINUTES = 110`** (~1.8 hrs max per session) or Epoch 150, saving both `checkpoints/lumacam_latest.pt` (full G/D/optimizers/schedulers/history) and `checkpoints/lumacam_best.pt`.
    - When the session finishes (or before closing an Interactive session), download **`checkpoints/lumacam_latest.pt`** and **`checkpoints/lumacam_best.pt`** from Output.
 
 ### Part 2: Relay-Chaining Remaining Epochs (Same Account or Second Kaggle Account)
 *Note: You cannot split Epoch 1–75 and Epoch 76–150 simultaneously—Epoch 76 depends sequentially on Epoch 75's weights. Chain chunks sequentially using `lumacam_latest.pt`:*
-1. On the **second Kaggle account** (or same account), click **Create $\rightarrow$ New Dataset** (Private), upload **`lumacam_latest.pt`** from the finished Chunk 1, and name it e.g. `lumacam-resume-ckpt`.
+1. On the **second Kaggle account** (or same account), click **Create $\rightarrow$ New Dataset** (Private), upload **both `lumacam_latest.pt` and `lumacam_best.pt`** from the finished Chunk 1, and name it e.g. `lumacam-resume-ckpt`.
 2. Import [`notebooks/train_lumacam_kaggle.ipynb`](notebooks/train_lumacam_kaggle.ipynb), turn **Internet ON** + **GPU** on.
 3. Under **+ Add Input**, attach **both** `moodoki/sid-sony` **and** `lumacam-resume-ckpt`.
-4. Run All — **Cell 5 automatically scans `/kaggle/input` for `lumacam_latest.pt`**, restores generator, discriminator, Adam states, CosineAnnealing schedulers, and loss history, and continues seamlessly at **`completed_epoch + 1`**.
+4. Run All — **Cell 5 automatically scans `/kaggle/input` for `lumacam_latest.pt`**, carries over the best model, restores generator, discriminator, Adam states, CosineAnnealing schedulers, and loss history, and continues at **`completed_epoch + 1`**.
+   It stops with an error if `lumacam_best.pt` is missing or several checkpoints are attached. On the same account you can attach the previous notebook's output instead of creating a dataset.
 5. Repeat until `EPOCHS = 150` finishes and Cell 9 exports ONNX FP32/INT8 + `results/benchmark_report.md`.
 
 ### Part 3: Running 2 Accounts Simultaneously (Recommended Team Setup)
@@ -151,18 +152,18 @@ python model/export_onnx.py \
 ```
 *Confirm `onnx.checker` passes and PyTorch vs ONNX Runtime `max |diff| < 1e-4`.*
 
-### Step 2: Extract Real `val` Calibration Patches & Quantize to INT8 (QDQ)
+### Step 2: Extract Real `train` Calibration Patches & Quantize to INT8 (QDQ)
 ```bash
 python edge_opt/quantize_int8.py \
   --input edge_opt/models/lumacam_generator.onnx \
   --output edge_opt/models/lumacam_generator_int8.onnx \
   --calibration-dir edge_opt/calibration_samples \
   --extract-calibration \
-  --samples 30 \
-  --split val \
+  --samples 10 \
+  --split train \
   --data-root data/Sony
 ```
-*(If `data/Sony` is not available locally, omit `--data-root data/Sony` to extract synthetic calibration patches for smoke testing, though real `val` patches are required for final accuracy numbers.)*
+*(If `data/Sony` is not available locally, omit `--data-root data/Sony` to extract synthetic calibration patches for smoke testing, though real `train` patches are required for final accuracy numbers.)*
 
 ### Step 3: Quantitative Benchmark on Unseen `test` Split (`1xxxx`)
 ```bash
@@ -170,11 +171,14 @@ python model/evaluate.py \
   --checkpoint checkpoints/lumacam_best.pt \
   --data-root data/Sony \
   --split test \
-  --samples 20 \
+  --samples 0 \
+  --lpips \
   --onnx-fp32 edge_opt/models/lumacam_generator.onnx \
   --onnx-int8 edge_opt/models/lumacam_generator_int8.onnx \
   --output-dir results
 ```
+`--samples 0` evaluates the whole test split, minus the three scenes the SID authors list as misaligned. A smaller number is spread evenly over the scenes.
+
 Check `results/benchmark_report.md` and `results/benchmark_summary.json` to verify:
 - Validation / Test PSNR reaches target ($\ge 28.0\text{ dB}$).
 - INT8 quantization degradation `quantization_delta_psnr_db` is small ($< 0.5\text{ dB}$ drop vs FP32).

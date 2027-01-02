@@ -11,6 +11,85 @@ owner's sign-off go under **Open Decisions**, not into code.
 
 ## [Unreleased]
 
+### Fix — INT8 model keeps detail in dark photos (Lakshmi)
+
+- **What / Why:** On the 562-pair SID test benchmark, INT8 lost 1.48 dB (28.15 → 26.67 dB) against our limit of 0.5 dB. The loss
+  comes from rounding activations to 8 bits, not from the weights. Two changes: the two highest-resolution levels and the head
+  stay in FP32 (they hold few weights), and activation ranges use the 99.999th percentile instead of MinMax, so a few outliers
+  no longer coarsen every step. Quantization raises if one of these blocks is missing, so a rename cannot silently undo this.
+  Calibration now uses 10 patches from `train`, so `val` can be used to compare recipes. Merge fifth, after
+  `feature/dataset-scene-pairing`.
+- **Files:** `edge_opt/quantize_int8.py`, `notebooks/train_lumacam_kaggle.ipynb`, `train.md`, `tests/unit/test_quantize_int8.py`,
+  `CHANGELOG.md`.
+- **Verification:** 23 recipe runs, calibrated on `train` (one on `val`), scored on 60 `val` patches. Loss against FP32: all-INT8
+  0.95 dB, only `enc1` in FP32 0.77 dB, this recipe **0.055 dB** at 8.63 MB. 16-bit activations lost 0.011 dB but ran slower than
+  FP32 on CPU (347 ms, against 213–247 ms for FP32 and 191 ms for this recipe). The updated test fails on the previous code.
+  Full test split (562 pairs): FP32 28.15 dB, INT8 **27.90 dB (-0.24 dB)**, SSIM 0.7698 → 0.7688, 31.16 → 8.63 MB.
+- **Impact / Follow-ups:** Re-quantize any existing INT8 file. ONNX input/output contract is unchanged. An earlier version of this
+  branch kept only `enc1` in FP32 and reported 0.05 dB from 10 patches; on the test split it still lost 1.34 dB.
+
+### Fix — SID loader was dropping 85% of the dataset (Lakshmi)
+
+- **What / Why:** Found by a 3-epoch Kaggle trial, which reported 280 training pairs instead of 1,865. SID has up to ten or more
+  short frames per scene (`00001_00`, `00001_01`, ...) but one long exposure (`00001_00_10s`). The directory scan matched on
+  scene **and** frame number, so only `_00` frames were used: 280 / 1,865 train, 36 / 234 val and 93 / 598 test pairs.
+  It now matches on scene ID, and raises if a scene does not have exactly one long exposure. On Windows the scan also listed
+  every file twice; that is fixed too. Merge fourth, after `feature/model-eval-metrics`.
+- **Files:** `model/datasets/sid_dataset.py`, `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** With the file names of `moodoki/sid-sony`, the scan returns exactly the official pair lists for all three
+  splits. Both new tests fail on the old loader. `python -m pytest tests/unit` → 79 passed, 4 skipped.
+- **Impact / Follow-ups:** An epoch is now 6.7× longer (466 batches instead of 70 at batch size 4), so 150 epochs is no longer
+  the right target; choose it by total steps. Earlier results, including the 20.79 dB, came from the reduced data.
+
+### Fix — Benchmark uses the whole test split and standard SSIM; calibration covers all scenes (Lakshmi)
+
+- **What / Why:**
+  - `evaluate.py --samples 20` took the first 20 sorted pairs, which cover only 2 of the SID test scenes (10003, 10006) once
+    all frames are paired (see the pairing fix above; before it, they covered about 10). Samples are now spread evenly, and `--samples 0` uses the whole split. INT8 calibration had the same problem and the same fix.
+  - Scenes 10034, 10045 and 10172 are excluded, because the SID authors list them as misaligned.
+  - `calculate_ssim` used whole-image mean and variance, which is not comparable with the published 0.787. It now uses
+    standard 11×11 Gaussian-window SSIM from `torchmetrics` (already a requirement).
+  - Added `--lpips` (a Workstream 1 metric that was missing) and `--cache-dir`.
+- **Files:** `model/evaluate.py`, `model/datasets/sid_dataset.py` (`spread_pairs`, `SID_MISALIGNED_SCENES`),
+  `edge_opt/quantize_int8.py`, `notebooks/train_lumacam_kaggle.ipynb`, `train.md`, `tests/unit/test_evaluate.py`,
+  `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit` → 77 passed, 4 skipped (the skipped tests need local ONNX files). Rehearsed on CPU
+  with tiny fake data: notebook cells 1–5 (train, stop, resume) and export → INT8 → `evaluate.py --samples 0`.
+  Not yet run on real SID data. `--lpips` was tested only with a stand-in function.
+- **Impact / Follow-ups:** SSIM values from before this change are not comparable and must be re-measured for the report.
+
+### Fix — Kaggle notebook fails fast and keeps the best model across sessions (Lakshmi)
+
+- **What / Why:** Problems found while checking `train.md` against the code before the 150-epoch run:
+  - A chained session that never beat the earlier best PSNR ended without `lumacam_best.pt`, so export was skipped. The best
+    model is now carried over, and resuming without it is an error.
+  - With no dataset or GPU attached, the notebook silently trained on synthetic data or on the CPU. It now stops, unless
+    `ALLOW_DUMMY_DATA = True`.
+  - Old pre-`f56bf4c` checkpoints loaded with only a warning (`strict=False`). Loading is now strict.
+  - The time limit ignored validation time. It is now included.
+  - Run settings moved to the top of Cell 1, with new `GIT_REF`, `STOP_EPOCH` (timing trial) and `EXPORT_NOW`. Export now
+    runs only once `EPOCHS` is reached, or on request.
+  - `train.md` § 3 recommended the P100, which Kaggle no longer lists, and quoted an unmeasured "2.5–4 GPU hours".
+- **Files:** `notebooks/train_lumacam_kaggle.ipynb`, `model/train.py` (`find_resume_checkpoint`),
+  `tests/unit/test_kaggle_notebook.py` (new), `train.md`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit/test_kaggle_notebook.py -q` → 5 passed. Not yet run on Kaggle.
+- **Impact / Follow-ups:** To resume, attach both `lumacam_latest.pt` and `lumacam_best.pt`. Checkpoint format is unchanged.
+  The Colab notebook is not changed.
+
+### Perf & Fix — SID loader crops before float conversion; cache never fills the disk (Lakshmi)
+
+- **What / Why:** Preparation for the 150-epoch Kaggle run. **Branch sequence (merge in this order):**
+  1. `feature/dataset-crop-first` (this entry), 2. `feature/model-kaggle-resume`, 3. `feature/model-eval-metrics`.
+  - `SIDSonyDataset` read each whole 12 MP frame and converted it to float32 before cropping a 512×512 patch (~2% of it).
+    Cached frames are now memory-mapped and only the patch is converted. Returned values are unchanged.
+  - Caching train + val needs ~58 GB (1,865 + 234 short and 161 + 20 long frames in the official lists), which may not fit
+    on a cloud disk. The cache now stops writing when space is low and reserves room for the long frames, whose
+    demosaicing is the slow step. Frames that are not cached are decoded from `.ARW` as before.
+- **Files:** `model/datasets/sid_dataset.py`, `tests/unit/test_sid_dataset.py`, `CHANGELOG.md`.
+- **Verification:** `python -m pytest tests/unit/test_sid_dataset.py -q` → 15 passed (2 new). Full-size cached sample on a
+  laptop CPU: 200.3 ms before, 15.9 ms after.
+- **Impact / Follow-ups:** No contract change and existing caches stay valid. Kaggle epoch time still has to be measured.
+
 ### Docs — Add Multi-Account Kaggle Chaining & Fresh-Start Guide to `train.md` (Team 21)
 
 - **What / Why:** Expanded `train.md` § 0 and § 3 with explicit step-by-step instructions covering:

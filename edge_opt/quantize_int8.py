@@ -34,11 +34,19 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset
+from model.datasets.sid_dataset import DummySIDDataset, SIDSonyDataset, spread_pairs
 
 DEFAULT_INPUT_MODEL = PROJECT_ROOT / "edge_opt" / "models" / "lumacam_generator.onnx"
 DEFAULT_OUTPUT_MODEL = PROJECT_ROOT / "edge_opt" / "models" / "lumacam_generator_int8.onnx"
 DEFAULT_CALIBRATION_DIR = PROJECT_ROOT / "edge_opt" / "calibration_samples"
+
+# Kept in FP32: the two highest-resolution levels hold the faint low-light detail, and 8-bit
+# activations round it away. They hold few weights, so the file grows by only ~0.7 MB.
+FLOAT_BLOCKS = (
+    "/enc1/", "/enc2/", "/ag1/", "/ag2/", "/up1/", "/up2/", "/dec1/", "/dec2/", "/head/", "/Concat_3",
+)
+# MinMax lets a few outlier activations stretch the range and coarsen every 8-bit step
+CALIBRATION_PERCENTILE = 99.999
 
 
 def extract_calibration_samples(
@@ -75,9 +83,9 @@ def extract_calibration_samples(
             data_root=data_root,
             patch_size=patch_size,
             is_train=False,
-            max_samples=num_samples,
             split=split,
         )
+        dataset.file_pairs = spread_pairs(dataset.file_pairs, num_samples)
         source_label = f"SIDSonyDataset (split={split})"
     else:
         dataset = DummySIDDataset(num_samples=num_samples, patch_size=patch_size, seed=2026)
@@ -252,6 +260,11 @@ def quantize_lumacam_onnx(
             num_samples=num_calibration_samples,
             calibration_dir=calibration_dir,
         )
+        names = [node.name for node in onnx.load(str(input_model_path)).graph.node]
+        missing = [block for block in FLOAT_BLOCKS if not any(block in name for name in names)]
+        if missing:
+            raise ValueError(f"No {missing} nodes in {input_model_path}; was the generator renamed?")
+        float_nodes = [name for name in names if any(block in name for block in FLOAT_BLOCKS)]
         quantize_static(
             model_input=str(input_model_path),
             model_output=str(output_model_path),
@@ -259,7 +272,9 @@ def quantize_lumacam_onnx(
             quant_format=QuantFormat.QDQ,
             activation_type=QuantType.QInt8,
             weight_type=QuantType.QInt8,
-            calibrate_method=CalibrationMethod.MinMax,
+            calibrate_method=CalibrationMethod.Percentile,
+            extra_options={"CalibPercentile": CALIBRATION_PERCENTILE},
+            nodes_to_exclude=float_nodes,
         )
     else:
         print("[Quantization] Mode: Dynamic INT8 PTQ (Weights to QInt8)...")
