@@ -21,6 +21,9 @@ class CapturedPreviewScreen extends StatefulWidget {
   final int? exposureTimeNs;
   final bool isRaw;
   final bool ispApplied;
+
+  /// 'MODEL' when the neural network made the photo, 'ISP_BURST' for the classic multi-frame filter.
+  final String? pipeline;
   final ValueChanged<String>? onPhotoSaved;
 
   const CapturedPreviewScreen({
@@ -38,6 +41,7 @@ class CapturedPreviewScreen extends StatefulWidget {
     this.exposureTimeNs,
     required this.isRaw,
     this.ispApplied = true,
+    this.pipeline,
     this.onPhotoSaved,
   });
 
@@ -71,7 +75,7 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
       final bytesToSave = widget.imageBytes;
       if (bytesToSave != null && bytesToSave.isNotEmpty) {
         final service = Camera2Service();
-        final fileName = 'LumaCam_ISP_${DateTime.now().millisecondsSinceEpoch}';
+        final fileName = 'LumaCam_${widget.pipeline == 'MODEL' ? 'AI' : 'ISP'}_${DateTime.now().millisecondsSinceEpoch}';
         final savedUri = await service.saveImageToGallery(bytesToSave, title: fileName);
         if (savedUri != null) {
           widget.onPhotoSaved?.call(savedUri);
@@ -141,7 +145,8 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
     final exposureInfo = widget.iso != null
         ? ' | ISO ${widget.iso} • ${_formatShutter(widget.exposureTimeNs)}'
         : '';
-    final ispLabel = widget.ispApplied ? 'ISP On' : 'ISP Bypassed';
+    final fromModel = widget.pipeline == 'MODEL';
+    final ispLabel = '${fromModel ? 'AI Model | ' : ''}${widget.ispApplied ? 'ISP On' : 'ISP Bypassed'}';
 
     return Scaffold(
       backgroundColor: GCamColors.backgroundDark,
@@ -161,7 +166,7 @@ class _CapturedPreviewScreenState extends State<CapturedPreviewScreen> {
                             beforeImagePath: 'assets/samples/dark_raw.png',
                             afterImagePath: 'assets/samples/lumacam_isp.png',
                             beforeLabel: 'SENSOR BASELINE',
-                            afterLabel: widget.ispApplied ? 'LUMACAM + ISP' : 'RAW ANCHOR',
+                            afterLabel: fromModel ? 'LUMACAM AI MODEL' : (widget.ispApplied ? 'BURST ISP (NO AI)' : 'RAW ANCHOR'),
                           )
                         : ColorFiltered(
                             colorFilter: ColorFilter.matrix([

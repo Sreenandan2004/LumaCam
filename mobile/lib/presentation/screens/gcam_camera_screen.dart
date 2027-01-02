@@ -293,6 +293,7 @@ class _GCamCameraScreenState extends State<GCamCameraScreen> with SingleTickerPr
         final result = results[0] as Map<String, dynamic>;
         final capturedBytes = result['imageBytes'] as Uint8List?;
         final beforeBytes = result['beforeBytes'] as Uint8List?;
+        final error = result['error'] as String?;
 
         setState(() {
           _showShutterFlash = false;
@@ -307,10 +308,19 @@ class _GCamCameraScreenState extends State<GCamCameraScreen> with SingleTickerPr
           }
         });
 
+        // A failed capture must not open the preview, which would show a bundled sample photo instead
+        if (error != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(backgroundColor: Colors.redAccent, content: Text('Capture failed: $error')),
+          );
+          return;
+        }
+
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => CapturedPreviewScreen(
+              pipeline: result['pipeline'] as String?,
               imageBytes: capturedBytes,
               beforeBytes: beforeBytes,
               initialAlpha: _exposureAlpha,
@@ -532,7 +542,7 @@ class _GCamCameraScreenState extends State<GCamCameraScreen> with SingleTickerPr
                                             fit: StackFit.expand,
                                             children: [
                                               CircularProgressIndicator(
-                                                value: _captureProgress,
+                                                value: _captureProgress < 1.0 ? _captureProgress : null,
                                                 strokeWidth: 4.5,
                                                 valueColor: const AlwaysStoppedAnimation<Color>(GCamColors.accentAmber),
                                                 backgroundColor: Colors.white24,
@@ -556,7 +566,7 @@ class _GCamCameraScreenState extends State<GCamCameraScreen> with SingleTickerPr
                                         Text(
                                           _cameraModes[_selectedModeIndex] == 'BURST'
                                               ? 'Instant Freeze Burst'
-                                              : 'Hold still...',
+                                              : (_captureProgress < 1.0 ? 'Hold still...' : 'Enhancing...'),
                                           style: const TextStyle(
                                             color: Colors.white,
                                             fontSize: 16,
@@ -568,7 +578,9 @@ class _GCamCameraScreenState extends State<GCamCameraScreen> with SingleTickerPr
                                         Text(
                                           _cameraModes[_selectedModeIndex] == 'BURST'
                                               ? 'Freezing motion with rapid sensor keyframe fusion'
-                                              : 'Integrating multi-frame exposure & Lucky Imaging',
+                                              : (_camera2Service.onnxLoaded
+                                                  ? 'Running the LumaCam model on the RAW photo'
+                                                  : 'Integrating multi-frame exposure & Lucky Imaging'),
                                           style: const TextStyle(
                                             color: Colors.white70,
                                             fontSize: 11,

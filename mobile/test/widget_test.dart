@@ -1,6 +1,9 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lumacam/main.dart';
+import 'package:lumacam/presentation/screens/captured_preview_screen.dart';
 import 'package:lumacam/presentation/widgets/gcam_exposure_slider.dart';
 import 'package:lumacam/presentation/widgets/gcam_shutter_button.dart';
 import 'package:lumacam/presentation/widgets/metrics_hud_overlay.dart';
@@ -77,5 +80,38 @@ void main() {
     await tester.tap(find.text('Retake'));
     await tester.pumpAndSettle();
     expect(find.byType(GCamShutterButton), findsOneWidget);
+  });
+
+  testWidgets('Preview says whether the AI model made the photo', (WidgetTester tester) async {
+    Future<void> show(String pipeline) => tester.pumpWidget(MaterialApp(
+          home: CapturedPreviewScreen(key: ValueKey(pipeline), initialAlpha: 100, isRaw: true, pipeline: pipeline),
+        ));
+    await show('MODEL');
+    expect(find.text('LUMACAM AI MODEL'), findsOneWidget);
+    await show('ISP_BURST');
+    expect(find.text('LUMACAM AI MODEL'), findsNothing);
+    expect(find.text('BURST ISP (NO AI)'), findsOneWidget);
+  });
+
+  testWidgets('Failed capture reports the error instead of showing a sample photo', (WidgetTester tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    const channel = MethodChannel('com.lumacam/camera2');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'initializeCamera') return {'textureId': 1, 'onnxLoaded': true};
+      if (call.method == 'captureImage') return {'imageBytes': null, 'error': 'Timed out waiting for the RAW frame'};
+      return null;
+    });
+    await tester.pumpWidget(const LumaCamApp());
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.byType(GCamShutterButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1600));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.textContaining('Timed out waiting for the RAW frame'), findsOneWidget);
+    expect(find.text('Save Photo'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    debugDefaultTargetPlatformOverride = null;
   });
 }

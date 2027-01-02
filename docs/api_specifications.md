@@ -57,6 +57,11 @@ Bayer RAW (H, W) uint16
 > ✅ **Resolved (OD-1, 2026-12-29):** The mobile app slider moves **EV**; the device computes
 > `alpha = clamp(alpha_base * 2^EV, 100, 300)` where `alpha_base` comes from metering (`target / actual` exposure).
 
+> ✅ **Resolved (OD-7, 2027-01-02), phone captures only:** Phone RAW frames are usually far brighter than SID's, so a 100x
+> minimum gain would clip them to white. The app separates the two uses of α: the **input gain** is
+> `clamp(target / metered mean × 2^EV, 1, 300)`, and **`alpha_exposure`** receives that gain clamped to `[100, 300]`.
+> Training, evaluation and the ONNX input/output contract are unchanged.
+
 ---
 
 ## 3. Model Output — `enhanced_rgb`
@@ -141,3 +146,4 @@ All cross-team decisions previously listed as open have been signed off (2026-12
 | **OD-4** ✅ | **Model binaries vs `.gitignore`.** | Nandan | **Resolved 2026-12-29:** Keep `.onnx`/`.tflite` gitignored; distribute artifacts via GitHub Releases / Google Drive (`AGENTS.md` § 6.3 updated to match). |
 | **OD-5** ✅ | **Ground-truth bit depth.** | Nandan | **Resolved 2026-12-29:** Keep `output_bps=8` for now to preserve SSD cache speed and disk footprint compatibility. |
 | **OD-6** ✅ | **Name of the second ONNX input & default shape.** | Nandan, Lakshmi | **Resolved 2026-12-29:** Standardize on `alpha_exposure` with fixed default `(1, 4, 256, 256)` → `(1, 3, 512, 512)` (matches `export_onnx.py` and `LumaCamOnnxEngine.kt`; `--dynamic` remains optional for desktop eval). |
+| **OD-7** ✅ | **Input gain on phone captures.** | Nandan, Veni | **Resolved 2027-01-02:** Gain is what the photo needs (1–300x); the conditioning value stays within 100–300 (§ 2.2). Amends OD-1 and OD-2 for the app only. |

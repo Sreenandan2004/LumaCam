@@ -53,6 +53,14 @@ class TestEvaluationMetrics:
         ssim_val = calculate_ssim(t, inv)
         assert 0.0 <= ssim_val <= 1.0
 
+    def test_ssim_detects_lost_structure(self):
+        # Blurring keeps the global mean and trend, so a whole-image formula scores this 0.76
+        torch.manual_seed(0)
+        t = torch.linspace(0, 1, 64).repeat(1, 3, 64, 1)
+        noisy = t + 0.2 * torch.randn_like(t)
+        blurred = torch.nn.functional.avg_pool2d(noisy, 9, stride=1, padding=4)
+        assert calculate_ssim(noisy, blurred) < 0.5
+
 
 class TestBenchmarkPipeline:
     def test_format_tables(self):
@@ -89,7 +97,11 @@ class TestBenchmarkPipeline:
             num_samples=2,
             warmup_runs=1,
             enable_color_science=True,
+            lpips_fn=lambda pred, gt: (pred - gt).abs().mean(),
         )
+        assert len(results["lumacam_lpips"]) == 2
+        md_table, _, summary = format_tables(results, "cpu")
+        assert "LPIPS" in md_table and summary["lumacam_lpips_mean"] > 0
         assert len(results["lumacam_psnr"]) == 2
         assert len(results["latencies_ms"]) == 2
         assert len(results["lumacam_color_psnr"]) == 2

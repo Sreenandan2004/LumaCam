@@ -32,7 +32,7 @@
 - [ ] **Run live Pixel 7 ADB benchmark** via `edge_opt/benchmark_pixel7.ps1` (stage `onnxruntime_perf_test` or `benchmark_model` in `edge_opt/tools/`).
 - [ ] **Optional `.tflite` export:** run `edge_opt/export_tflite.py` on Colab/Linux/WSL2 if comparing LiteRT GPU/NPU delegates.
 - [x] **Sign off Open Decisions** in [`docs/api_specifications.md § 7`](docs/api_specifications.md): **OD-1** through **OD-6** all resolved (2026-12-29).
-- [ ] **Wire live `RAW_SENSOR` still capture** into `LumaCamOnnxEngine.enhanceRaw()` using `alpha = clamp(alpha_base * 2^EV, 100, 300)`.
+- [x] **Wire live `RAW_SENSOR` still capture** into `LumaCamOnnxEngine.enhanceRaw()` (gain rule: OD-7). Still to test on the Pixel 7.
 - [ ] **Release polish:** custom launcher icon & release APK signing key.
 
 ---
