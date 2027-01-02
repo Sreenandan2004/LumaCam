@@ -26,6 +26,8 @@ owner's sign-off go under **Open Decisions**, not into code.
   `captured_preview_screen.dart`), `mobile/test/widget_test.dart`, `docs/api_specifications.md`, `Progress.md`, `me.md`, `CHANGELOG.md`.
 - **Verification:** With Flutter 3.44.9 on Linux: `flutter test` → 4 passed; `flutter analyze` → no errors;
   `gradlew :app:testDebugUnitTest` → 5 passed; `flutter build apk --debug` → built. **Not yet run on a phone.**
+  OD-7 rule, FP32 model on 24 SID test pairs (Sony RAW): dark frames as trained 27.69 dB; bright long exposures at 1x gain with
+  conditioning 100 → 28.05 dB, with 300 → 23.23 dB. Four full frames run with the same tiling method show no visible joins.
 - **Impact / Follow-ups:** The model file must be installed on the phone or bundled in the APK (OD-4 keeps it out of git).
   Colours and speed must be checked on the Pixel 7, because the model was trained on a Sony sensor.
 
